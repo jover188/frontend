@@ -6,6 +6,8 @@ class EventModel {
   final String eventDate;
   final String startTime;
   final String endTime;
+  final String? registrationStart;
+  final String? registrationEnd;
   final int? maxParticipants;
   final int? remainingSlots;
   final int currentRegisteredCount;
@@ -32,6 +34,8 @@ class EventModel {
     required this.eventDate,
     required this.startTime,
     required this.endTime,
+    this.registrationStart,
+    this.registrationEnd,
     this.maxParticipants,
     this.remainingSlots,
     required this.currentRegisteredCount,
@@ -59,6 +63,8 @@ class EventModel {
       eventDate: json['event_date'] ?? '',
       startTime: json['start_time'] ?? '',
       endTime: json['end_time'] ?? '',
+      registrationStart: json['registration_start']?.toString(),
+      registrationEnd: json['registration_end']?.toString(),
       maxParticipants: json['max_participants'],
       remainingSlots: json['remaining_slots'],
       currentRegisteredCount: json['current_registered_count'] ?? 0,
@@ -103,6 +109,8 @@ class EventModel {
       'event_date': eventDate,
       'start_time': startTime,
       'end_time': endTime,
+      if (registrationStart != null) 'registration_start': registrationStart,
+      if (registrationEnd != null) 'registration_end': registrationEnd,
       'max_participants': maxParticipants,
       'remaining_slots': remainingSlots,
       'current_registered_count': currentRegisteredCount,
@@ -175,6 +183,45 @@ class EventModel {
       return DateTime.now().isAfter(end) || DateTime.now().isAtSameMomentAs(end);
     }
     return false;
+  }
+
+  /// Parses either a naive local timestamp (`YYYY-MM-DD HH:MM:SS`) or an
+  /// offset-aware ISO-8601 timestamp (`...Z`, `...+08:00`) into local [DateTime].
+  static DateTime? parseTimestamp(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final normalized = trimmed.contains(' ') && !trimmed.contains('T')
+        ? trimmed.replaceFirst(' ', 'T')
+        : trimmed;
+    final parsed = DateTime.tryParse(normalized);
+    if (parsed == null) return null;
+    return parsed.isUtc ? parsed.toLocal() : parsed;
+  }
+
+  DateTime? get registrationStartDateTime => parseTimestamp(registrationStart);
+  DateTime? get registrationEndDateTime => parseTimestamp(registrationEnd);
+
+  /// Strictly before [registrationStartDateTime]; exact opening instant returns false.
+  bool isBeforeRegistrationStart({DateTime? now}) {
+    final start = registrationStartDateTime;
+    if (start == null) return false;
+    final current = now ?? DateTime.now();
+    return current.isBefore(start);
+  }
+
+  /// Strictly after [registrationEndDateTime]; exact closing instant returns false.
+  bool isAfterRegistrationEnd({DateTime? now}) {
+    final end = registrationEndDateTime;
+    if (end == null) return false;
+    final current = now ?? DateTime.now();
+    return current.isAfter(end);
+  }
+
+  /// Inclusive registration window check (`start <= now <= end`).
+  bool isRegistrationOpen({DateTime? now}) {
+    return !isBeforeRegistrationStart(now: now) &&
+        !isAfterRegistrationEnd(now: now);
   }
 
   String get audienceSummary {

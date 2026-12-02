@@ -7,19 +7,25 @@ import 'package:school_event_attendance/models/event_model.dart';
 import 'package:school_event_attendance/screens/organizer/qr_scanner_screen.dart';
 import '../support/app_test_host.dart';
 
-EventModel scannerEvent(String status) => EventModel(
-      id: 4,
-      title: 'Research showcase',
-      description: 'Campus showcase',
-      venue: 'Main hall',
-      eventDate: '2026-12-01',
-      startTime: '09:00:00',
-      endTime: '12:00:00',
-      currentRegisteredCount: 20,
-      lateGracePeriodMinutes: 15,
-      walkInAllowed: true,
-      status: status,
-    );
+EventModel scannerEvent(String status) {
+  final tomorrow = DateTime.now().add(const Duration(days: 1));
+  final futureDate =
+      '${tomorrow.year.toString().padLeft(4, '0')}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
+
+  return EventModel(
+    id: 4,
+    title: 'Research showcase',
+    description: 'Campus showcase',
+    venue: 'Main hall',
+    eventDate: futureDate,
+    startTime: '09:00:00',
+    endTime: '12:00:00',
+    currentRegisteredCount: 20,
+    lateGracePeriodMinutes: 15,
+    walkInAllowed: true,
+    status: status,
+  );
+}
 
 void main() {
   testWidgets('Linux provides attendance access without opening a camera',

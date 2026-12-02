@@ -310,7 +310,35 @@ class _EventFormScreenState extends State<EventFormScreen> {
   }
 
   String _normalizeDateTime(String raw) {
+    final parsed = EventModel.parseTimestamp(raw);
+    if (parsed != null) {
+      final y = parsed.year.toString().padLeft(4, '0');
+      final m = parsed.month.toString().padLeft(2, '0');
+      final d = parsed.day.toString().padLeft(2, '0');
+      final hh = parsed.hour.toString().padLeft(2, '0');
+      final mm = parsed.minute.toString().padLeft(2, '0');
+      final ss = parsed.second.toString().padLeft(2, '0');
+      return '$y-$m-$d $hh:$mm:$ss';
+    }
     return raw.replaceAll('T', ' ').split('.').first.trim();
+  }
+
+  String _toIsoWithLocalOffset(String raw) {
+    final trimmed = raw.trim();
+    final parsed = EventModel.parseTimestamp(trimmed);
+    if (parsed == null) return trimmed;
+    final offset = parsed.timeZoneOffset;
+    final sign = offset.isNegative ? '-' : '+';
+    final absMinutes = offset.inMinutes.abs();
+    final offH = (absMinutes ~/ 60).toString().padLeft(2, '0');
+    final offM = (absMinutes % 60).toString().padLeft(2, '0');
+    final y = parsed.year.toString().padLeft(4, '0');
+    final m = parsed.month.toString().padLeft(2, '0');
+    final d = parsed.day.toString().padLeft(2, '0');
+    final hh = parsed.hour.toString().padLeft(2, '0');
+    final mm = parsed.minute.toString().padLeft(2, '0');
+    final ss = parsed.second.toString().padLeft(2, '0');
+    return '$y-$m-$d' 'T$hh:$mm:$ss$sign$offH:$offM';
   }
 
   Future<void> _pickEventDate() async {
@@ -462,8 +490,12 @@ class _EventFormScreenState extends State<EventFormScreen> {
       'event_date': _eventDateController.text.trim(),
       'start_time': _startTimeController.text.trim(),
       'end_time': _endTimeController.text.trim(),
-      'registration_start': _registrationStartController.text.trim(),
-      'registration_end': _registrationEndController.text.trim(),
+      'registration_start': _toIsoWithLocalOffset(
+        _registrationStartController.text,
+      ),
+      'registration_end': _toIsoWithLocalOffset(
+        _registrationEndController.text,
+      ),
       'max_participants': maxCap,
       'late_grace_period_minutes': graceMinutes,
       'walk_in_allowed': _walkInAllowed,
