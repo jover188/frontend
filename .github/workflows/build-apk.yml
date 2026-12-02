@@ -11,7 +11,7 @@ jobs:
     name: Build Release APK
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout Repository
@@ -54,3 +54,20 @@ jobs:
           path: build/app/outputs/flutter-apk/attendify-release.apk
           retention-days: 30
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: latest
+          name: Attendify Latest (Production Android APK)
+          body: |
+            ### Attendify Android Release (Latest)
+            - **Production Backend:** https://attendify-fugh.onrender.com/api/v1
+            - Direct download for `attendify-release.apk`
+          files: build/app/outputs/flutter-apk/attendify-release.apk
+          make_latest: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
