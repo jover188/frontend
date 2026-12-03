@@ -7,6 +7,7 @@ import '../../core/network/api_client.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/realtime_notification_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/ai_assistant_fab.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/app_spinner.dart';
@@ -18,6 +19,7 @@ import '../../core/widgets/stat_metric_card.dart';
 import '../../core/widgets/theme_toggle_button.dart';
 import '../../models/event_model.dart';
 import '../auth/login_screen.dart';
+import '../common/ai_assistant_chat_screen.dart';
 import '../common/calendar_screen.dart';
 import '../common/notifications_screen.dart';
 import '../common/profile_screen.dart';
@@ -33,6 +35,7 @@ class StudentDashboardScreen extends StatefulWidget {
   final List<Map<String, dynamic>>? initialRegistrations;
   final Map<String, dynamic>? initialQrData;
   final List<Map<String, dynamic>>? initialAttendanceRecords;
+  final bool showAssistantButton;
 
   const StudentDashboardScreen({
     super.key,
@@ -42,6 +45,7 @@ class StudentDashboardScreen extends StatefulWidget {
     this.initialRegistrations,
     this.initialQrData,
     this.initialAttendanceRecords,
+    this.showAssistantButton = true,
   });
 
   @override
@@ -508,6 +512,15 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     );
   }
 
+  void _openAssistant() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const AiAssistantChatScreen(role: 'student'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = context.design;
@@ -523,6 +536,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       },
       onLogout: _logout,
       showCompactMore: false,
+      floatingActionButton: widget.showAssistantButton
+          ? AiAssistantFab(onPressed: _openAssistant)
+          : null,
       actions: [
         ValueListenableBuilder<int>(
           valueListenable: RealtimeNotificationService().unreadCount,

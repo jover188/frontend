@@ -134,4 +134,10 @@ class ApiConstants {
   static String adminResetPassword(int id) => '/admin/users/$id/reset-password';
   static const String adminLogs = '/admin/logs';
   static const String adminAnnouncements = '/admin/announcements';
+
+  // ===========================================================================
+  // AI Assistant
+  // ===========================================================================
+  static const String assistantAsk = '/assistant/ask';
+  static const String assistantSuggestions = '/assistant/suggestions';
 }

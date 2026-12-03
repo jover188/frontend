@@ -17,6 +17,7 @@ class AppShell extends StatelessWidget {
     this.actions = const [],
     this.onLogout,
     this.showCompactMore = false,
+    this.floatingActionButton,
   });
   final String title;
   final List<AppDestination> destinations;
@@ -26,6 +27,7 @@ class AppShell extends StatelessWidget {
   final List<Widget> actions;
   final VoidCallback? onLogout;
   final bool showCompactMore;
+  final Widget? floatingActionButton;
 
   static const AppDestination _logoutDestination = AppDestination(
     id: 'logout',
@@ -364,6 +366,7 @@ class AppShell extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: d.background,
+      floatingActionButton: floatingActionButton,
       body: SafeArea(
         child: Row(
           children: [

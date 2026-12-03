@@ -24,8 +24,12 @@ class ErrorStateView extends StatelessWidget {
   });
 
   /// Sanitizes any raw message to prevent internal database queries or stack traces from appearing.
-  static String _sanitize(String raw) {
-    final lower = raw.toLowerCase();
+  static String sanitize(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return 'An unexpected error occurred while communicating with the service. Please try again.';
+    }
+    final lower = trimmed.toLowerCase();
     const sensitive = [
       'sql',
       'pdoexception',
@@ -38,20 +42,32 @@ class ErrorStateView extends StatelessWidget {
       'fatal error',
       'vendor/laravel',
       'connection refused',
+      'timeoutexception',
+      'socketexception',
+      'clientexception',
+      'network error:',
     ];
 
     for (final word in sensitive) {
       if (lower.contains(word)) {
+        if (word == 'timeoutexception') {
+          return 'The request timed out. Please try again.';
+        }
+        if (word == 'socketexception' ||
+            word == 'clientexception' ||
+            word == 'network error:') {
+          return 'Unable to reach the service right now. Please check your connection and try again.';
+        }
         return 'An unexpected error occurred while communicating with the service. Please try again.';
       }
     }
-    return raw;
+    return trimmed;
   }
 
   @override
   Widget build(BuildContext context) {
     final d = context.design;
-    final sanitizedMessage = _sanitize(message);
+    final sanitizedMessage = sanitize(message);
 
     return Center(
       child: SingleChildScrollView(

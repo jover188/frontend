@@ -7,6 +7,7 @@ import '../../core/network/api_client.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/realtime_notification_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/ai_assistant_fab.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_shell.dart';
 import '../../core/widgets/app_spinner.dart';
@@ -19,6 +20,7 @@ import '../../core/widgets/status_badge.dart';
 import '../../core/widgets/theme_toggle_button.dart';
 import '../auth/account_input.dart';
 import '../auth/login_screen.dart';
+import '../common/ai_assistant_chat_screen.dart';
 import '../common/notification_preferences_screen.dart';
 import '../common/notifications_screen.dart';
 import '../common/calendar_screen.dart';
@@ -37,6 +39,7 @@ class AdminDashboardScreen extends StatefulWidget {
   final List<Map<String, dynamic>>? initialUsers;
   final List<dynamic>? initialLogs;
   final String initialDestinationId;
+  final bool showAssistantButton;
 
   const AdminDashboardScreen({
     super.key,
@@ -48,6 +51,7 @@ class AdminDashboardScreen extends StatefulWidget {
     this.initialUsers,
     this.initialLogs,
     this.initialDestinationId = 'overview',
+    this.showAssistantButton = true,
   });
 
   @override
@@ -610,6 +614,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  void _openAssistant() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const AiAssistantChatScreen(role: 'administrator'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppShell(
@@ -619,6 +632,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       onDestinationSelected: _selectDestination,
       onLogout: _logout,
       showCompactMore: false,
+      floatingActionButton: widget.showAssistantButton
+          ? AiAssistantFab(onPressed: _openAssistant)
+          : null,
       actions: [
         ValueListenableBuilder<int>(
           valueListenable: RealtimeNotificationService().unreadCount,

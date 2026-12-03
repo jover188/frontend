@@ -7,6 +7,7 @@ import '../../core/network/api_client.dart';
 import '../../core/services/push_notification_service.dart';
 import '../../core/services/realtime_notification_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/ai_assistant_fab.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_pressable.dart';
 import '../../core/widgets/app_shell.dart';
@@ -19,6 +20,7 @@ import '../../core/widgets/stat_metric_card.dart';
 import '../../core/widgets/theme_toggle_button.dart';
 import '../../models/event_model.dart';
 import '../auth/login_screen.dart';
+import '../common/ai_assistant_chat_screen.dart';
 import '../common/notifications_screen.dart';
 import '../common/calendar_screen.dart';
 import '../common/profile_screen.dart';
@@ -32,12 +34,14 @@ class OrganizerDashboardScreen extends StatefulWidget {
   final List<EventModel>? initialEvents;
   final Map<String, dynamic>? initialSummary;
   final String? initialErrorMessage;
+  final bool showAssistantButton;
 
   const OrganizerDashboardScreen({
     super.key,
     this.initialEvents,
     this.initialSummary,
     this.initialErrorMessage,
+    this.showAssistantButton = true,
   });
 
   @override
@@ -441,6 +445,15 @@ class _OrganizerDashboardScreenState extends State<OrganizerDashboardScreen> {
     );
   }
 
+  void _openAssistant() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const AiAssistantChatScreen(role: 'organizer'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppShell(
@@ -451,6 +464,9 @@ class _OrganizerDashboardScreenState extends State<OrganizerDashboardScreen> {
       onDestinationSelected: (id) =>
           setState(() => _selectedDestinationId = id),
       onLogout: _logout,
+      floatingActionButton: widget.showAssistantButton
+          ? AiAssistantFab(onPressed: _openAssistant)
+          : null,
       actions: [
         ValueListenableBuilder<int>(
           valueListenable: RealtimeNotificationService().unreadCount,

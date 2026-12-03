@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../models/ai_chat_message.dart';
 import '../constants/api_constants.dart';
 
 class ApiResponse {
@@ -195,6 +196,7 @@ class ApiClient {
   }
 
   Future<void> clearSession() async {
+    AiAssistantSessionStore.instance.clear();
     await clearToken();
   }
 
@@ -282,8 +284,9 @@ class ApiClient {
 
   Future<ApiResponse> post(
     String endpoint,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     if (mockHandler != null) {
       return mockHandler!('POST', endpoint, body);
     }
@@ -297,7 +300,7 @@ class ApiClient {
             headers: headers,
             body: json.encode(body),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(timeout);
       return _handleResponse(response);
     } catch (e) {
       return ApiResponse(
