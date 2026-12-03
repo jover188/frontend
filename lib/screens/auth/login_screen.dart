@@ -33,7 +33,11 @@ class _LoginScreenState extends State<LoginScreen> {
   AutovalidateMode _autovalidateMode = AutovalidateMode.disabled;
   bool _obscurePassword = true;
   bool _isLoading = false;
+  bool _needsEmailConfirmation = false;
+  bool _isResendingConfirmation = false;
   String? _errorMessage;
+  String? _confirmationFeedback;
+  bool _confirmationFeedbackError = false;
 
   @override
   void dispose() {
@@ -61,6 +65,9 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _needsEmailConfirmation = false;
+      _confirmationFeedback = null;
+      _confirmationFeedbackError = false;
     });
 
     final response = await ApiClient().post(ApiConstants.login, {
@@ -102,11 +109,47 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute(builder: (_) => targetScreen),
       );
     } else {
+      final errorCode = response.rawBody?['error_code']?.toString();
       setState(() {
         _errorMessage =
             response.message ?? 'Login failed. Please check your credentials.';
+        _needsEmailConfirmation = errorCode == 'ERR_EMAIL_UNVERIFIED';
       });
     }
+  }
+
+  Future<void> _handleResendConfirmation() async {
+    if (_isResendingConfirmation) return;
+    final identifier = _loginController.text.trim();
+    if (identifier.isEmpty || !identifier.contains('@')) {
+      setState(() {
+        _confirmationFeedback =
+            'Enter the account email address above to resend the confirmation link.';
+        _confirmationFeedbackError = true;
+      });
+      return;
+    }
+
+    setState(() {
+      _isResendingConfirmation = true;
+      _confirmationFeedback = null;
+      _confirmationFeedbackError = false;
+    });
+
+    final response = await ApiClient().post(ApiConstants.resendVerification, {
+      'email': identifier,
+    });
+
+    if (!mounted) return;
+
+    setState(() {
+      _isResendingConfirmation = false;
+      _confirmationFeedbackError = !response.success;
+      _confirmationFeedback = response.message ??
+          (response.success
+              ? 'Confirmation email sent. Check your inbox and click Confirm Account.'
+              : 'Unable to resend confirmation email right now.');
+    });
   }
 
   @override
@@ -294,23 +337,65 @@ class _LoginScreenState extends State<LoginScreen> {
                                               color: d.destructive,
                                             ),
                                           ),
-                                          child: Row(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
-                                              Icon(
-                                                LucideIcons.alertCircle,
-                                                size: 18,
-                                                color: d.destructive,
-                                              ),
-                                              SizedBox(width: d.sm),
-                                              Expanded(
-                                                child: Text(
-                                                  _errorMessage!,
-                                                  style: d.supporting.copyWith(
+                                              Row(
+                                                children: [
+                                                  Icon(
+                                                    LucideIcons.alertCircle,
+                                                    size: 18,
                                                     color: d.destructive,
+                                                  ),
+                                                  SizedBox(width: d.sm),
+                                                  Expanded(
+                                                    child: Text(
+                                                      _errorMessage!,
+                                                      style: d.supporting
+                                                          .copyWith(
+                                                        color: d.destructive,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              if (_needsEmailConfirmation) ...[
+                                                SizedBox(height: d.sm),
+                                                AppButton(
+                                                  key: const ValueKey<String>(
+                                                    'resend-confirmation-button',
+                                                  ),
+                                                  pill: true,
+                                                  variant:
+                                                      AppButtonVariant.outline,
+                                                  isLoading:
+                                                      _isResendingConfirmation,
+                                                  onPressed:
+                                                      _isResendingConfirmation
+                                                          ? null
+                                                          : _handleResendConfirmation,
+                                                  icon: LucideIcons.mail,
+                                                  label:
+                                                      'Resend Confirmation Email',
+                                                ),
+                                              ],
+                                              if (_confirmationFeedback !=
+                                                  null) ...[
+                                                SizedBox(height: d.xs),
+                                                Text(
+                                                  _confirmationFeedback!,
+                                                  style: d.supporting.copyWith(
+                                                    color:
+                                                        _confirmationFeedbackError
+                                                            ? d.destructive
+                                                            : d.authDark,
                                                     fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
-                                              ),
+                                              ],
                                             ],
                                           ),
                                         ),

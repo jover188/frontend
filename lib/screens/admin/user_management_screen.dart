@@ -171,16 +171,23 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         4 => 'management',
         _ => 'organizer',
       };
+      final requiresConfirmation =
+          payload.roleId == 2 || payload.roleId == 4;
       setState(() {
         _fixtureUsers!.insert(0, {
           'id': _fixtureUsers!.length + 100,
           'email': payload.email,
-          'status': 'active',
+          'status': requiresConfirmation ? 'pending' : 'active',
           'role': {'slug': roleSlug},
         });
         _users = _applyLocalFilters(_fixtureUsers!);
       });
-      AppToast.success(context, 'Staff user account created successfully.');
+      AppToast.success(
+        context,
+        requiresConfirmation
+            ? 'Staff account created. Confirmation email sent to ${payload.email}.'
+            : 'Staff user account created successfully.',
+      );
       return;
     }
 
@@ -202,6 +209,37 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       AppToast.error(
         context,
         response.message ?? 'Failed to create staff user account.',
+      );
+    }
+  }
+
+  Future<void> _resendConfirmationEmail(Map<String, dynamic> user) async {
+    final email = user['email']?.toString().trim() ?? '';
+    if (email.isEmpty) return;
+
+    if (_fixtureUsers != null) {
+      AppToast.success(
+        context,
+        '1-click confirmation email resent to $email.',
+      );
+      return;
+    }
+
+    final response = await ApiClient().post(ApiConstants.resendVerification, {
+      'email': email,
+    });
+
+    if (!mounted) return;
+
+    if (response.success) {
+      AppToast.success(
+        context,
+        response.message ?? 'Confirmation email sent to $email.',
+      );
+    } else {
+      AppToast.error(
+        context,
+        response.message ?? 'Failed to resend confirmation email.',
       );
     }
   }
@@ -439,6 +477,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     qrInspectMode: widget.qrInspectMode,
                     onToggleStatus: () => _confirmAndToggleUserStatus(user),
                     onResetPassword: () => _openResetPasswordDialog(user),
+                    onResendConfirmation: () =>
+                        _resendConfirmationEmail(user),
                     onInspectQr: _openQrInspect,
                   );
                 },
@@ -474,6 +514,7 @@ class _UserFilterSection extends StatelessWidget {
   static const List<({String value, String label})> _statuses = [
     (value: 'all', label: 'All Statuses'),
     (value: 'active', label: 'Active'),
+    (value: 'pending', label: 'Pending'),
     (value: 'inactive', label: 'Inactive'),
   ];
 
@@ -520,6 +561,7 @@ class _AdminUserCard extends StatelessWidget {
   final bool qrInspectMode;
   final VoidCallback onToggleStatus;
   final VoidCallback onResetPassword;
+  final VoidCallback? onResendConfirmation;
   final void Function(int studentId, String? studentName) onInspectQr;
 
   const _AdminUserCard({
@@ -527,6 +569,7 @@ class _AdminUserCard extends StatelessWidget {
     required this.qrInspectMode,
     required this.onToggleStatus,
     required this.onResetPassword,
+    this.onResendConfirmation,
     required this.onInspectQr,
   });
 
@@ -630,6 +673,15 @@ class _AdminUserCard extends StatelessWidget {
                   icon: LucideIcons.keyRound,
                   label: 'Reset Password',
                 ),
+                if (status == 'pending' && onResendConfirmation != null)
+                  AppButton(
+                    key: ValueKey<String>('resend-user-confirmation-$userId'),
+                    pill: true,
+                    variant: AppButtonVariant.outline,
+                    onPressed: onResendConfirmation,
+                    icon: LucideIcons.mail,
+                    label: 'Resend Confirmation',
+                  ),
               ],
               if (studentId != null && studentId > 0)
                 AppButton(
@@ -860,7 +912,7 @@ class _CreateStaffUserDialogState extends State<_CreateStaffUserDialog> {
                       autofillHints: const [AutofillHints.email],
                       decoration: InputDecoration(
                         labelText: 'Official Email Address',
-                        hintText: 'organizer@school.edu.ph',
+                        hintText: 'staff@gmail.com or staff@school.edu',
                         prefixIcon: Icon(
                           LucideIcons.mail,
                           size: 18,
@@ -875,6 +927,13 @@ class _CreateStaffUserDialogState extends State<_CreateStaffUserDialog> {
                         return null;
                       },
                     ),
+                    if (_selectedRoleId == 2 || _selectedRoleId == 4) ...[
+                      SizedBox(height: d.xs),
+                      Text(
+                        'A 1-click confirmation email will be sent to this address (.com or .edu). Account remains pending until confirmed.',
+                        style: d.supporting.copyWith(color: d.mutedForeground),
+                      ),
+                    ],
                     SizedBox(height: d.gap),
                     AccountInput(
                       key: const ValueKey<String>('staff-password-field'),

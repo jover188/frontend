@@ -443,4 +443,76 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'UserManagementScreen filters pending staff, resends confirmation, and shows 1-click confirmation info on staff creation',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final usersFixture = <Map<String, dynamic>>[
+        ...sampleUsers,
+        {
+          'id': 13,
+          'email': 'pending.manager@gmail.com',
+          'status': 'pending',
+          'role': {'slug': 'management'},
+        },
+      ];
+
+      await tester.pumpWidget(
+        AppTestHost(
+          child: UserManagementScreen(initialUsers: usersFixture),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pending chip filters down to pending accounts and offers resend confirmation.
+      await tester.tap(find.byKey(const ValueKey('status-filter-pending')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('pending.manager@gmail.com'), findsOneWidget);
+      expect(find.text('organizer.santos@school.edu'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('resend-user-confirmation-13')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('resend-user-confirmation-13')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('1-click confirmation email resent to pending.manager@gmail.com.'),
+        findsOneWidget,
+      );
+
+      // Creating an organizer shows 1-click confirmation helper note and creates pending staff.
+      await tester.tap(find.byKey(const ValueKey('create-staff-user-fab')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('1-click confirmation email will be sent'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('staff-email-field')),
+        'new.organizer@school.edu',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('staff-password-field')),
+        'StrongPass@123',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-create-staff-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('new.organizer@school.edu'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
