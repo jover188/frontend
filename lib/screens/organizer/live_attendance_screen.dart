@@ -19,6 +19,7 @@ class LiveAttendanceScreen extends StatefulWidget {
   final String eventTitle;
   final bool canCorrect;
   final List<Map<String, dynamic>>? initialAttendances;
+  final List<Map<String, dynamic>>? initialRegistrations;
   final Map<String, int>? initialStats;
 
   const LiveAttendanceScreen({
@@ -27,6 +28,7 @@ class LiveAttendanceScreen extends StatefulWidget {
     required this.eventTitle,
     this.canCorrect = true,
     this.initialAttendances,
+    this.initialRegistrations,
     this.initialStats,
   });
 
@@ -231,24 +233,51 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
     }
   }
 
+  static String? _extractFirstValidationError(ApiResponse response) {
+    final errors = response.errors;
+    if (errors != null) {
+      for (final value in errors.values) {
+        if (value is List && value.isNotEmpty) {
+          return value.first.toString();
+        }
+        if (value is String && value.trim().isNotEmpty) {
+          return value.trim();
+        }
+      }
+    }
+    return response.message;
+  }
+
   Future<void> _openMarkAttendanceDialog() async {
     if (!widget.canCorrect) return;
 
-    final result =
-        await showDialog<({int studentId, String status, String reason})>(
+    final result = await showDialog<
+        ({
+          int? studentId,
+          String? studentIdNumber,
+          String status,
+          String reason,
+        })>(
       context: context,
-      builder: (_) => const _MarkAttendanceDialog(),
+      builder: (_) => _MarkAttendanceDialog(
+        eventId: widget.eventId,
+        initialRegistrations: widget.initialRegistrations,
+      ),
     );
 
     if (result == null || !mounted) return;
 
+    final payload = <String, dynamic>{
+      if (result.studentId != null) 'student_id': result.studentId,
+      if (result.studentId == null && result.studentIdNumber != null)
+        'student_id_number': result.studentIdNumber,
+      'status': result.status,
+      'reason': result.reason,
+    };
+
     final response = await ApiClient().post(
       ApiConstants.markAttendance(widget.eventId),
-      {
-        'student_id': result.studentId,
-        'status': result.status,
-        'reason': result.reason,
-      },
+      payload,
     );
 
     if (!mounted) return;
@@ -262,7 +291,8 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
     } else {
       AppToast.error(
         context,
-        response.message ?? 'Failed to manually mark attendance.',
+        _extractFirstValidationError(response) ??
+            'Failed to manually mark attendance.',
       );
     }
   }
@@ -809,8 +839,34 @@ class _CorrectAttendanceDialogState extends State<_CorrectAttendanceDialog> {
   }
 }
 
+class _RegisteredStudentOption {
+  final int studentId;
+  final String studentIdNumber;
+  final String fullName;
+  final String registrationStatus;
+
+  const _RegisteredStudentOption({
+    required this.studentId,
+    required this.studentIdNumber,
+    required this.fullName,
+    required this.registrationStatus,
+  });
+
+  String get displayLabel {
+    final idPart =
+        studentIdNumber.isNotEmpty ? studentIdNumber : '#$studentId';
+    return '$fullName ($idPart)';
+  }
+}
+
 class _MarkAttendanceDialog extends StatefulWidget {
-  const _MarkAttendanceDialog();
+  final int eventId;
+  final List<Map<String, dynamic>>? initialRegistrations;
+
+  const _MarkAttendanceDialog({
+    required this.eventId,
+    this.initialRegistrations,
+  });
 
   @override
   State<_MarkAttendanceDialog> createState() => _MarkAttendanceDialogState();
@@ -827,6 +883,10 @@ class _MarkAttendanceDialogState extends State<_MarkAttendanceDialog> {
   String _selectedStatus = 'present';
   AutovalidateMode _autovalidateMode = AutovalidateMode.disabled;
 
+  bool _isLoadingRegistrations = false;
+  List<_RegisteredStudentOption> _registeredStudents = const [];
+  int? _selectedStudentRecordId;
+
   static const List<String> _validStatuses = [
     'present',
     'late',
@@ -834,6 +894,86 @@ class _MarkAttendanceDialogState extends State<_MarkAttendanceDialog> {
     'excused',
     'absent',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialRegistrations != null) {
+      _registeredStudents = _parseRegistrations(widget.initialRegistrations!);
+    } else {
+      _loadRegisteredStudents();
+    }
+  }
+
+  List<_RegisteredStudentOption> _parseRegistrations(List<dynamic> rawList) {
+    final seenIds = <int>{};
+    final options = <_RegisteredStudentOption>[];
+    for (final item in rawList) {
+      if (item is! Map) continue;
+      final reg = Map<String, dynamic>.from(item);
+      final regStatus = reg['status']?.toString().toLowerCase() ?? 'registered';
+      if (regStatus == 'cancelled') continue;
+
+      final student = reg['student'] is Map
+          ? Map<String, dynamic>.from(reg['student'] as Map)
+          : const <String, dynamic>{};
+
+      // Always extract the student profile ID (students.id), never reg['id'] or user_id.
+      final int? studentId = (student['id'] as num?)?.toInt() ??
+          (reg['student_id'] as num?)?.toInt();
+      if (studentId == null || studentId < 1 || !seenIds.add(studentId)) {
+        continue;
+      }
+
+      options.add(
+        _RegisteredStudentOption(
+          studentId: studentId,
+          studentIdNumber:
+              student['student_id_number']?.toString().trim() ?? '',
+          fullName: _LiveAttendanceScreenState._resolveStudentName(student),
+          registrationStatus: regStatus,
+        ),
+      );
+    }
+    return options;
+  }
+
+  Future<void> _loadRegisteredStudents() async {
+    setState(() => _isLoadingRegistrations = true);
+    final response = await ApiClient().get(
+      ApiConstants.eventRegistrations(widget.eventId),
+      queryParams: const {'per_page': '100'},
+    );
+    if (!mounted) return;
+    setState(() {
+      _isLoadingRegistrations = false;
+      if (response.success && response.data is List) {
+        _registeredStudents = _parseRegistrations(response.data as List);
+      }
+    });
+  }
+
+  void _onStudentIdTextChanged(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      if (_selectedStudentRecordId != null) {
+        setState(() => _selectedStudentRecordId = null);
+      }
+      return;
+    }
+
+    int? matchedId;
+    for (final option in _registeredStudents) {
+      if (option.studentIdNumber == trimmed ||
+          option.studentId.toString() == trimmed) {
+        matchedId = option.studentId;
+        break;
+      }
+    }
+    if (matchedId != _selectedStudentRecordId) {
+      setState(() => _selectedStudentRecordId = matchedId);
+    }
+  }
 
   @override
   void dispose() {
@@ -848,7 +988,8 @@ class _MarkAttendanceDialogState extends State<_MarkAttendanceDialog> {
     final invalid = _formKey.currentState!.validateGranularly();
     if (invalid.isNotEmpty) {
       setState(() => _autovalidateMode = AutovalidateMode.onUserInteraction);
-      if (int.tryParse(_studentIdController.text.trim()) == null) {
+      if (_selectedStudentRecordId == null &&
+          _studentIdController.text.trim().isEmpty) {
         _studentIdFocus.requestFocus();
       } else {
         _reasonFocus.requestFocus();
@@ -856,11 +997,15 @@ class _MarkAttendanceDialogState extends State<_MarkAttendanceDialog> {
       return;
     }
     _formKey.currentState!.save();
-    final studentId = int.parse(_studentIdController.text.trim());
+    final trimmed = _studentIdController.text.trim();
+    final parsedInt = int.tryParse(trimmed);
     Navigator.pop(
       context,
       (
-        studentId: studentId,
+        studentId: _selectedStudentRecordId ?? parsedInt,
+        studentIdNumber: _selectedStudentRecordId == null && parsedInt == null
+            ? trimmed
+            : null,
         status: _selectedStatus,
         reason: _reasonController.text.trim(),
       ),
@@ -891,8 +1036,61 @@ class _MarkAttendanceDialogState extends State<_MarkAttendanceDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (_isLoadingRegistrations) ...[
+                      Text(
+                        'Loading registered students...',
+                        style: d.supporting,
+                      ),
+                      SizedBox(height: d.sm),
+                    ] else if (_registeredStudents.isNotEmpty) ...[
+                      Text(
+                        'Select Registered Student',
+                        style: d.supporting.copyWith(
+                          color: d.foreground,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      SizedBox(height: d.xs),
+                      DropdownButtonFormField<int>(
+                        key: const ValueKey<String>(
+                          'mark-registered-student-dropdown',
+                        ),
+                        initialValue: _selectedStudentRecordId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          hintText: 'Choose an event registrant',
+                          prefixIcon: Icon(LucideIcons.users, size: 18),
+                          helperText: ' ',
+                        ),
+                        items: _registeredStudents
+                            .map(
+                              (opt) => DropdownMenuItem<int>(
+                                value: opt.studentId,
+                                child: Text(
+                                  opt.displayLabel,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          final selected = _registeredStudents.firstWhere(
+                            (o) => o.studentId == val,
+                          );
+                          setState(() {
+                            _selectedStudentRecordId = val;
+                            _studentIdController.text =
+                                selected.studentIdNumber.isNotEmpty
+                                    ? selected.studentIdNumber
+                                    : '$val';
+                          });
+                        },
+                      ),
+                      SizedBox(height: d.xs),
+                    ],
                     Text(
-                      'Student Record ID (Numeric)',
+                      'Student ID Number or Record ID',
                       style: d.supporting.copyWith(
                         color: d.foreground,
                         fontWeight: FontWeight.w600,
@@ -905,17 +1103,23 @@ class _MarkAttendanceDialogState extends State<_MarkAttendanceDialog> {
                       focusNode: _studentIdFocus,
                       autofocus: true,
                       textInputAction: TextInputAction.next,
-                      keyboardType: TextInputType.number,
+                      keyboardType: TextInputType.text,
                       autofillHints: const [AutofillHints.username],
+                      onChanged: _onStudentIdTextChanged,
                       decoration: const InputDecoration(
-                        hintText: 'e.g. 1',
+                        hintText: 'e.g. 20260001 or 1',
                         prefixIcon: Icon(LucideIcons.idCard, size: 18),
                         helperText: ' ',
                         errorMaxLines: 2,
                       ),
                       validator: (value) {
-                        final parsed = int.tryParse(value?.trim() ?? '');
-                        if (parsed == null || parsed < 1) {
+                        if (_selectedStudentRecordId != null) return null;
+                        final trimmed = value?.trim() ?? '';
+                        if (trimmed.isEmpty) {
+                          return 'Select a student or enter a valid Student ID.';
+                        }
+                        final parsed = int.tryParse(trimmed);
+                        if (parsed != null && parsed < 1) {
                           return 'Enter a valid numeric student ID.';
                         }
                         return null;
