@@ -42,6 +42,9 @@ class AiReferencedEvent {
 
 /// Single chat turn stored for the active AI assistant session.
 class AiChatMessage {
+  static const int maxHistoryMessages = 10;
+  static const int maxHistoryContentLength = 1000;
+
   final String id;
   final String role;
   final String content;
@@ -61,9 +64,46 @@ class AiChatMessage {
   bool get isUser => role == 'user';
   bool get isFallback => source?.trim().toLowerCase() == 'fallback';
 
-  Map<String, dynamic> toHistoryTurn() => {
-        'role': role,
-        'content': content,
+  /// Caps a single history message cleanly without splitting UTF-16 surrogates.
+  static String capHistoryContent(
+    String raw, {
+    int maxChars = maxHistoryContentLength,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.length <= maxChars) return trimmed;
+    if (maxChars <= 1) return trimmed.substring(0, maxChars);
+
+    var cut = maxChars - 1;
+    final lastUnit = trimmed.codeUnitAt(cut - 1);
+    if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF && cut > 1) {
+      cut -= 1;
+    }
+    return '${trimmed.substring(0, cut).trimRight()}…';
+  }
+
+  /// Builds at most [maxMessages] chronological history turns, each within
+  /// [maxChars], omitting blank turns.
+  static List<Map<String, dynamic>> buildRecentHistoryPayload(
+    List<AiChatMessage> messages, {
+    int maxMessages = maxHistoryMessages,
+    int maxChars = maxHistoryContentLength,
+  }) {
+    final nonEmpty =
+        messages.where((m) => m.content.trim().isNotEmpty).toList();
+    final start =
+        nonEmpty.length > maxMessages ? nonEmpty.length - maxMessages : 0;
+    return nonEmpty
+        .sublist(start)
+        .map((m) => m.toHistoryTurn(maxChars: maxChars))
+        .toList();
+  }
+
+  Map<String, dynamic> toHistoryTurn({
+    int maxChars = maxHistoryContentLength,
+  }) =>
+      {
+        'role': isUser ? 'user' : 'assistant',
+        'content': capHistoryContent(content, maxChars: maxChars),
       };
 
   factory AiChatMessage.fromJson(Map<String, dynamic> json) {

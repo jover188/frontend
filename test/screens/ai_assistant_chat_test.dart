@@ -536,5 +536,116 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'caps history to 10 chronological messages of <=1000 chars for Send and Retry while rendering long assistant replies without overflow',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 568);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final veryLongReply =
+            'LONG_START ${List<String>.filled(220, 'Attendance policy details.').join(' ')} LONG_END';
+        expect(veryLongReply.length, greaterThan(2000));
+
+        // Seed 12 prior messages (oldest 2 should be dropped cleanly).
+        for (var i = 1; i <= 12; i++) {
+          final isUser = i.isOdd;
+          AiAssistantSessionStore.instance.addMessage(
+            'student',
+            AiChatMessage(
+              id: 'seed-$i',
+              role: isUser ? 'user' : 'assistant',
+              content: i == 4 ? veryLongReply : 'Seed message #$i',
+              timestamp: DateTime(2026, 12, 4, 1, i),
+            ),
+          );
+        }
+
+        final capturedPayloads = <Map<String, dynamic>>[];
+        var attempts = 0;
+
+        ApiClient.mockHandler = (method, endpoint, body) async {
+          if (method == 'GET' &&
+              endpoint == ApiConstants.assistantSuggestions) {
+            return ApiResponse(
+              success: true,
+              statusCode: 200,
+              data: const {
+                'enabled': true,
+                'role': 'student',
+                'suggestions': ['What events can I join?'],
+              },
+            );
+          }
+          if (method == 'POST' && endpoint == ApiConstants.assistantAsk) {
+            attempts++;
+            capturedPayloads.add(Map<String, dynamic>.from(body as Map));
+            if (attempts == 1) {
+              return ApiResponse(
+                success: false,
+                statusCode: 503,
+                message: 'Temporary error, please retry.',
+              );
+            }
+            return ApiResponse(
+              success: true,
+              statusCode: 200,
+              data: {
+                'answer': 'Follow-up succeeded after retry.',
+                'source': 'gemini',
+                'referenced_events': const [],
+              },
+            );
+          }
+          return ApiResponse(success: true, statusCode: 200, data: const {});
+        };
+
+        await tester.pumpWidget(
+          const AppTestHost(
+            child: MediaQuery(
+              data: MediaQueryData(
+                size: Size(320, 568),
+                textScaler: TextScaler.linear(2),
+              ),
+              child: AiAssistantChatScreen(role: 'student'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('ai-chat-input')),
+          'Newest follow-up question',
+        );
+        await tester.tap(find.byKey(const ValueKey('ai-chat-send-button')));
+        await tester.pumpAndSettle();
+
+        expect(attempts, 1);
+        await tester.tap(find.byKey(const ValueKey('ai-chat-retry-button')));
+        await tester.pumpAndSettle();
+        expect(attempts, 2);
+        expect(find.text('Follow-up succeeded after retry.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        for (final payload in capturedPayloads) {
+          expect(payload['question'], 'Newest follow-up question');
+          final history = List<Map<String, dynamic>>.from(
+            (payload['history'] as List)
+                .map((e) => Map<String, dynamic>.from(e as Map)),
+          );
+          expect(history, hasLength(10));
+          expect(history.first['content'], 'Seed message #3');
+          expect(history.last['content'], 'Seed message #12');
+          for (final item in history) {
+            final content = item['content']?.toString() ?? '';
+            expect(content.length, lessThanOrEqualTo(1000));
+            expect(content.trim().isNotEmpty, isTrue);
+          }
+        }
+      },
+    );
   });
 }

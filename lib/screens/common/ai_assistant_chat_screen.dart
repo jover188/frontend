@@ -124,13 +124,20 @@ class _AiAssistantChatScreenState extends State<AiAssistantChatScreen> {
   }
 
   void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || !_scrollController.hasClients) return;
-      _scrollController.animateTo(
+      await _scrollController.animateTo(
         _scrollController.position.maxScrollExtent,
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
       );
+      for (var i = 0; i < 3; i++) {
+        if (!mounted || !_scrollController.hasClients) return;
+        final target = _scrollController.position.maxScrollExtent;
+        if ((target - _scrollController.offset).abs() < 1) break;
+        _scrollController.jumpTo(target);
+        await WidgetsBinding.instance.endOfFrame;
+      }
     });
   }
 
@@ -146,10 +153,7 @@ class _AiAssistantChatScreenState extends State<AiAssistantChatScreen> {
         ? existing.sublist(0, existing.length - 1)
         : existing;
 
-    final recentHistory = historySource
-        .skip(historySource.length > 6 ? historySource.length - 6 : 0)
-        .map((m) => m.toHistoryTurn())
-        .toList();
+    final recentHistory = AiChatMessage.buildRecentHistoryPayload(historySource);
 
     if (!isRetry) {
       _inputController.clear();
