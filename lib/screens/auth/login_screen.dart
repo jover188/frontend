@@ -88,6 +88,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final role = response.data['user']?['role']?.toString() ?? 'student';
       final userId = (response.data['user']?['id'] as num?)?.toInt();
 
+      RealtimeNotificationService().stop();
       await ApiClient().saveToken(token, role, userId);
 
       RealtimeNotificationService().initialize();

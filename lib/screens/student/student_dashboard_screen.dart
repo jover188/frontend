@@ -186,6 +186,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       queryParams['search'] = _searchQuery;
     }
 
+    final syncMutationEpoch = RealtimeNotificationService().mutationEpoch;
+
     final results = await Future.wait([
       ApiClient().get(ApiConstants.events, queryParams: queryParams),
       ApiClient().get(ApiConstants.studentDashboard),
@@ -220,7 +222,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         if (dashData['stats'] is Map) {
           _stats = Map<String, dynamic>.from(dashData['stats'] as Map);
           final count = (_stats?['unread_notifications'] as num?)?.toInt();
-          if (count != null) {
+          if (count != null &&
+              RealtimeNotificationService().mutationEpoch == syncMutationEpoch) {
             RealtimeNotificationService().updateUnreadCount(count);
           }
         }
@@ -543,7 +546,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
         ValueListenableBuilder<int>(
           valueListenable: RealtimeNotificationService().unreadCount,
           builder: (context, liveUnreadCount, _) {
-            final effectiveCount = liveUnreadCount > 0 ? liveUnreadCount : unreadFallback;
+            final effectiveCount =
+                _hasFixtureData ? unreadFallback : liveUnreadCount;
             return IconButton(
               icon: Badge.count(
                 key: const ValueKey('student-notifications-badge'),
@@ -562,6 +566,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                   ),
                 );
                 if (!mounted) return;
+                if (!_hasFixtureData) {
+                  RealtimeNotificationService().syncNotifications();
+                }
                 _fetchEvents();
               },
             );

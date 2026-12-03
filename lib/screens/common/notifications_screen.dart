@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import '../student/event_detail_screen.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../core/constants/api_constants.dart';
@@ -30,6 +31,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _isLoading = true;
   String? _errorMessage;
   List<Map<String, dynamic>> _notifications = [];
+  int? _serverUnreadCount;
   StreamSubscription<Map<String, dynamic>>? _notificationSubscription;
 
   @override
@@ -52,6 +54,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         final id = (newNotif['id'] as num?)?.toInt();
         if (id == null || !_notifications.any((n) => (n['id'] as num?)?.toInt() == id)) {
           _notifications.insert(0, Map<String, dynamic>.from(newNotif));
+          if (_serverUnreadCount != null &&
+              newNotif['is_read'] != true &&
+              newNotif['is_read'] != 1) {
+            _serverUnreadCount = _serverUnreadCount! + 1;
+          }
           _errorMessage = null;
           _isLoading = false;
         }
@@ -65,9 +72,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     super.dispose();
   }
 
-  int get _unreadCount => _notifications
-      .where((n) => n['is_read'] != true && n['is_read'] != 1)
-      .length;
+  int get _unreadCount {
+    if (_notifications.isEmpty) return 0;
+    final localUnread = _notifications
+        .where((n) => n['is_read'] != true && n['is_read'] != 1)
+        .length;
+    return math.max(0, _serverUnreadCount ?? localUnread);
+  }
 
   Future<void> _fetchNotifications() async {
     setState(() {
@@ -85,6 +96,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _notifications = (response.data as List)
             .map((item) => Map<String, dynamic>.from(item as Map))
             .toList();
+
+        final serverUnread =
+            (response.rawBody?['unread_count'] as num?)?.toInt();
+        _serverUnreadCount = _notifications.isEmpty ? 0 : serverUnread;
 
         // Synchronize global unread badge with fetched count
         RealtimeNotificationService().updateUnreadCount(_unreadCount);
@@ -136,6 +151,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ...item,
           'is_read': true,
         };
+        final serverUnread =
+            (response.rawBody?['unread_count'] as num?)?.toInt();
+        if (serverUnread != null) {
+          _serverUnreadCount = math.max(0, serverUnread);
+        } else if (_serverUnreadCount != null) {
+          _serverUnreadCount = math.max(0, _serverUnreadCount! - 1);
+        }
       });
       RealtimeNotificationService().updateUnreadCount(_unreadCount);
     }
@@ -154,6 +176,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _notifications = _notifications
             .map((item) => {...item, 'is_read': true})
             .toList();
+        _serverUnreadCount = 0;
       });
       RealtimeNotificationService().updateUnreadCount(0);
       AppToast.info(context, 'All notifications marked as read.');

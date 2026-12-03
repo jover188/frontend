@@ -95,31 +95,7 @@ class PushNotificationService {
       });
 
       // 5. Handle incoming foreground messages
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-        debugPrint('FCM foreground message received: ${message.messageId}');
-        final Map<String, dynamic> data = message.data;
-        final RemoteNotification? notification = message.notification;
-
-        int? notifId;
-        if (data['id'] != null) {
-          notifId = int.tryParse(data['id'].toString());
-        } else if (data['notification_id'] != null) {
-          notifId = int.tryParse(data['notification_id'].toString());
-        }
-
-        final soundName = data['sound']?.toString() ?? notification?.android?.sound;
-        final notifType = data['notification_type']?.toString() ?? data['type']?.toString();
-
-        // Play chime sound if notification is eligible
-        NotificationSoundHelper.playIfSoundEnabled(
-          notificationId: notifId,
-          soundName: soundName,
-          notificationType: notifType,
-        );
-
-        // Synchronize notification inbox stream and unread badge
-        RealtimeNotificationService().syncNotifications();
-      });
+      FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
 
       // 6. Handle notification click from background state
       FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
@@ -133,6 +109,30 @@ class PushNotificationService {
     } catch (e) {
       debugPrint('Error configuring FirebaseMessaging listeners: $e');
     }
+  }
+
+  void _handleForegroundMessage(RemoteMessage message) {
+    debugPrint('FCM foreground message received: ${message.messageId}');
+    final Map<String, dynamic> data = message.data;
+    final RemoteNotification? notification = message.notification;
+
+    int? notifId;
+    if (data['id'] != null) {
+      notifId = int.tryParse(data['id'].toString());
+    } else if (data['notification_id'] != null) {
+      notifId = int.tryParse(data['notification_id'].toString());
+    }
+
+    final soundName = data['sound']?.toString() ?? notification?.android?.sound;
+    final notifType = data['notification_type']?.toString() ?? data['type']?.toString();
+
+    NotificationSoundHelper.playIfSoundEnabled(
+      notificationId: notifId,
+      soundName: soundName,
+      notificationType: notifType,
+    );
+
+    RealtimeNotificationService().syncNotifications();
   }
 
   /// Route user to the appropriate screen based on payload contents.
@@ -225,6 +225,10 @@ class PushNotificationService {
     _lastRegisteredToken = null;
     _lastRegisteredUserId = null;
   }
+
+  @visibleForTesting
+  void handleForegroundMessageForTesting(RemoteMessage message) =>
+      _handleForegroundMessage(message);
 
   @visibleForTesting
   void handleNotificationTapForTesting(RemoteMessage message) => _handleNotificationTap(message);

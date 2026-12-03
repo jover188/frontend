@@ -642,11 +642,13 @@ class _ManagementDashboardScreenState extends State<ManagementDashboardScreen> {
                 child: const Icon(LucideIcons.bell, size: 20),
               ),
               tooltip: 'Notifications',
-              onPressed: () {
-                Navigator.push(
+              onPressed: () async {
+                await Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const NotificationsScreen()),
                 );
+                if (!mounted || _hasFixtures) return;
+                RealtimeNotificationService().syncNotifications();
               },
             );
           },

@@ -4,6 +4,7 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import 'package:table_calendar/table_calendar.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/services/realtime_notification_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_button.dart';
 import '../../core/widgets/app_pressable.dart';
@@ -121,13 +122,20 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Future<void> _fetchUnreadNotifications() async {
     try {
+      final mutationEpoch = RealtimeNotificationService().mutationEpoch;
       final res = await ApiClient().get(ApiConstants.notifications);
       if (res.success && res.data is List && mounted) {
         final list = (res.data as List).whereType<Map>().toList();
-        final unread = list
+        final localUnread = list
             .where((n) => n['is_read'] != true && n['is_read'] != 1)
             .length;
+        final serverUnread = (res.rawBody?['unread_count'] as num?)?.toInt();
+        final unread = list.isEmpty ? 0 : (serverUnread ?? localUnread);
         setState(() => _unreadNotifications = unread);
+        if (widget.initialUnreadNotifications == null &&
+            RealtimeNotificationService().mutationEpoch == mutationEpoch) {
+          RealtimeNotificationService().updateUnreadCount(unread);
+        }
 
         for (final n in list) {
           final isRead = n['is_read'] == true || n['is_read'] == 1;
@@ -483,46 +491,56 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
           ),
           // Notification Bell with unread badge
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              IconButton(
-                key: const ValueKey('calendar-notifications-btn'),
-                icon: Icon(LucideIcons.bell, size: 20, color: fg),
-                tooltip: 'Notifications',
-                onPressed: _openNotifications,
-              ),
-              if (_unreadNotifications > 0)
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: Container(
-                    key: const ValueKey('calendar-notifications-badge'),
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                    decoration: BoxDecoration(
-                      color: fg,
-                      borderRadius: BorderRadius.circular(AppRadius.full),
-                      border: Border.all(
-                        color: isDark
-                            ? CalendarBwPalette.darkSurfaces
-                            : CalendarBwPalette.primaryWhite,
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Text(
-                      _unreadNotifications > 99 ? '99+' : '$_unreadNotifications',
-                      style: TextStyle(
-                        color: isDark
-                            ? CalendarBwPalette.primaryBlack
-                            : CalendarBwPalette.primaryWhite,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        height: 1.1,
-                      ),
-                    ),
+          ValueListenableBuilder<int>(
+            valueListenable: RealtimeNotificationService().unreadCount,
+            builder: (context, liveUnreadCount, _) {
+              final badgeCount = widget.initialUnreadNotifications ??
+                  (widget.initialEvents != null
+                      ? _unreadNotifications
+                      : liveUnreadCount);
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  IconButton(
+                    key: const ValueKey('calendar-notifications-btn'),
+                    icon: Icon(LucideIcons.bell, size: 20, color: fg),
+                    tooltip: 'Notifications',
+                    onPressed: _openNotifications,
                   ),
-                ),
-            ],
+                  if (badgeCount > 0)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        key: const ValueKey('calendar-notifications-badge'),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: fg,
+                          borderRadius: BorderRadius.circular(AppRadius.full),
+                          border: Border.all(
+                            color: isDark
+                                ? CalendarBwPalette.darkSurfaces
+                                : CalendarBwPalette.primaryWhite,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Text(
+                          badgeCount > 99 ? '99+' : '$badgeCount',
+                          style: TextStyle(
+                            color: isDark
+                                ? CalendarBwPalette.primaryBlack
+                                : CalendarBwPalette.primaryWhite,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            height: 1.1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ],
       ),

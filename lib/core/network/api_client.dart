@@ -50,6 +50,17 @@ class ApiClient {
 
   VoidCallback? onSessionTerminated;
   VoidCallback? onUnauthenticated;
+  final List<VoidCallback> _sessionClearedListeners = [];
+
+  void addSessionClearedListener(VoidCallback listener) {
+    if (!_sessionClearedListeners.contains(listener)) {
+      _sessionClearedListeners.add(listener);
+    }
+  }
+
+  void removeSessionClearedListener(VoidCallback listener) {
+    _sessionClearedListeners.remove(listener);
+  }
 
   String? token;
   int? userId;
@@ -197,6 +208,11 @@ class ApiClient {
 
   Future<void> clearSession() async {
     AiAssistantSessionStore.instance.clear();
+    for (final listener in List<VoidCallback>.from(_sessionClearedListeners)) {
+      try {
+        listener();
+      } catch (_) {}
+    }
     await clearToken();
   }
 

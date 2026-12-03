@@ -21,7 +21,9 @@ import '../widgets/app_toast.dart';
 class RealtimeNotificationService with WidgetsBindingObserver {
   static final RealtimeNotificationService _instance = RealtimeNotificationService._internal();
   factory RealtimeNotificationService() => _instance;
-  RealtimeNotificationService._internal();
+  RealtimeNotificationService._internal() {
+    ApiClient().addSessionClearedListener(_handleSessionCleared);
+  }
 
   /// Reactive unread notification counter for app-wide UI badges.
   final ValueNotifier<int> unreadCount = ValueNotifier<int>(0);
@@ -37,10 +39,20 @@ class RealtimeNotificationService with WidgetsBindingObserver {
   bool _isInitialSeeded = false;
   bool _isInitialized = false;
   bool _isSyncing = false;
+  bool _pendingSync = false;
+  bool _pendingInitialSync = false;
+  int _sessionEpoch = 0;
+  int _mutationEpoch = 0;
+  String? _activeToken;
   Duration pollInterval = const Duration(seconds: 4);
 
   bool get isInitialSeeded => _isInitialSeeded;
   int get lastKnownId => _lastKnownId;
+  int get mutationEpoch => _mutationEpoch;
+
+  void _handleSessionCleared() {
+    stop();
+  }
 
   /// Visible for testing to reset state between test cases.
   @visibleForTesting
@@ -50,10 +62,16 @@ class RealtimeNotificationService with WidgetsBindingObserver {
     bool? isInitialSeeded,
   }) {
     _pollTimer?.cancel();
+    _pollTimer = null;
+    _sessionEpoch++;
+    _mutationEpoch++;
     _lastKnownId = lastKnownId;
     _isInitialSeeded = isInitialSeeded ?? (lastKnownId > 0);
-    unreadCount.value = initialUnreadCount;
+    unreadCount.value = max(0, initialUnreadCount);
     _isSyncing = false;
+    _pendingSync = false;
+    _pendingInitialSync = false;
+    _activeToken = null;
     _isInitialized = false;
   }
 
@@ -93,10 +111,48 @@ class RealtimeNotificationService with WidgetsBindingObserver {
   /// On initial load, seeds the latest notification ID and initial unread count.
   /// On subsequent checks, queries for newly created notifications arriving after [_lastKnownId].
   Future<void> syncNotifications({bool isInitial = false}) async {
-    if (_isSyncing) return;
+    var requestSessionEpoch = _sessionEpoch;
+    var requestMutationEpoch = _mutationEpoch;
+
+    if (_isSyncing) {
+      _pendingSync = true;
+      if (isInitial) _pendingInitialSync = true;
+      return;
+    }
 
     final token = await ApiClient().getToken();
+    if (requestSessionEpoch != _sessionEpoch) {
+      return;
+    }
     if (token == null || token.isEmpty) {
+      if (_isInitialSeeded || _lastKnownId > 0 || unreadCount.value != 0 || _activeToken != null) {
+        _sessionEpoch++;
+        _isInitialSeeded = false;
+        _lastKnownId = 0;
+        _activeToken = null;
+        _pendingSync = false;
+        _pendingInitialSync = false;
+        unreadCount.value = 0;
+      }
+      return;
+    }
+
+    // Account switch detection: if token changed without stop(), wipe previous account state immediately.
+    if (_activeToken != null && _activeToken != token) {
+      _sessionEpoch++;
+      _mutationEpoch++;
+      requestSessionEpoch = _sessionEpoch;
+      requestMutationEpoch = _mutationEpoch;
+      _isInitialSeeded = false;
+      _lastKnownId = 0;
+      unreadCount.value = 0;
+      isInitial = true;
+    }
+    _activeToken = token;
+
+    if (_isSyncing) {
+      _pendingSync = true;
+      if (isInitial) _pendingInitialSync = true;
       return;
     }
 
@@ -105,21 +161,28 @@ class RealtimeNotificationService with WidgetsBindingObserver {
       if (!_isInitialSeeded || (isInitial && _lastKnownId == 0)) {
         // Initial sync: fetch latest page to establish the high-watermark ID
         final response = await ApiClient().get('${ApiConstants.notifications}?per_page=10');
+        if (requestSessionEpoch != _sessionEpoch) return;
+
         if (response.success && response.data is List) {
           final List list = response.data as List;
           int maxId = 0;
+          int localUnread = 0;
           for (final item in list) {
             if (item is Map) {
               final id = (item['id'] as num?)?.toInt() ?? 0;
               if (id > maxId) maxId = id;
+              if (item['is_read'] != true && item['is_read'] != 1) {
+                localUnread++;
+              }
             }
           }
-          _lastKnownId = maxId;
+          final serverLatestId = (response.rawBody?['latest_id'] as num?)?.toInt();
+          _lastKnownId = serverLatestId ?? maxId;
           _isInitialSeeded = true;
 
-          final count = (response.rawBody?['unread_count'] as num?)?.toInt();
-          if (count != null) {
-            unreadCount.value = count;
+          if (requestMutationEpoch == _mutationEpoch) {
+            final count = (response.rawBody?['unread_count'] as num?)?.toInt();
+            unreadCount.value = max(0, count ?? localUnread);
           }
         }
       } else {
@@ -128,6 +191,7 @@ class RealtimeNotificationService with WidgetsBindingObserver {
             ? '${ApiConstants.notifications}?after_id=$_lastKnownId&per_page=10'
             : '${ApiConstants.notifications}?after_id=0&per_page=10';
         final response = await ApiClient().get(endpoint);
+        if (requestSessionEpoch != _sessionEpoch) return;
 
         if (response.success && response.data is List) {
           final List list = response.data as List;
@@ -135,7 +199,11 @@ class RealtimeNotificationService with WidgetsBindingObserver {
 
           for (final item in list) {
             if (item is Map) {
-              newItems.add(Map<String, dynamic>.from(item));
+              final mapItem = Map<String, dynamic>.from(item);
+              final int notifId = (mapItem['id'] as num?)?.toInt() ?? 0;
+              if (notifId > _lastKnownId) {
+                newItems.add(mapItem);
+              }
             }
           }
 
@@ -177,18 +245,24 @@ class RealtimeNotificationService with WidgetsBindingObserver {
               _showForegroundToast(item);
             }
 
-            // Update reactive unread count
-            final serverUnread = (response.rawBody?['unread_count'] as num?)?.toInt();
-            if (serverUnread != null) {
-              unreadCount.value = serverUnread;
-            } else {
-              unreadCount.value += newItems.length;
+            if (requestMutationEpoch == _mutationEpoch) {
+              final serverUnread = (response.rawBody?['unread_count'] as num?)?.toInt();
+              if (serverUnread != null) {
+                unreadCount.value = max(0, serverUnread);
+              } else {
+                unreadCount.value += newItems.length;
+              }
             }
           } else {
-            // If server returned unread_count even with no new items, keep in sync
+            final serverLatestId = (response.rawBody?['latest_id'] as num?)?.toInt();
             final serverUnread = (response.rawBody?['unread_count'] as num?)?.toInt();
-            if (serverUnread != null && serverUnread != unreadCount.value) {
-              unreadCount.value = serverUnread;
+            if (serverLatestId == 0 && (serverUnread == null || serverUnread == 0)) {
+              _lastKnownId = 0;
+            }
+            if (requestMutationEpoch == _mutationEpoch &&
+                serverUnread != null &&
+                serverUnread != unreadCount.value) {
+              unreadCount.value = max(0, serverUnread);
             }
           }
         }
@@ -196,7 +270,19 @@ class RealtimeNotificationService with WidgetsBindingObserver {
     } catch (e) {
       debugPrint('RealtimeNotificationService sync error: $e');
     } finally {
-      _isSyncing = false;
+      if (_sessionEpoch == requestSessionEpoch) {
+        _isSyncing = false;
+      }
+    }
+
+    if (_sessionEpoch == requestSessionEpoch && _pendingSync) {
+      final rerunInitial = _pendingInitialSync;
+      _pendingSync = false;
+      _pendingInitialSync = false;
+      await syncNotifications(isInitial: rerunInitial);
+    } else if (_sessionEpoch == requestSessionEpoch) {
+      _pendingSync = false;
+      _pendingInitialSync = false;
     }
   }
 
@@ -218,6 +304,7 @@ class RealtimeNotificationService with WidgetsBindingObserver {
 
   /// Manually update unread count (e.g. after marking notifications read in NotificationsScreen).
   void updateUnreadCount(int count) {
+    _mutationEpoch++;
     unreadCount.value = max(0, count);
   }
 
@@ -252,8 +339,14 @@ class RealtimeNotificationService with WidgetsBindingObserver {
   /// Stop polling and tear down state upon logout.
   void stop() {
     _stopTimer();
+    _sessionEpoch++;
+    _mutationEpoch++;
+    _isSyncing = false;
     _isInitialSeeded = false;
     _lastKnownId = 0;
+    _activeToken = null;
+    _pendingSync = false;
+    _pendingInitialSync = false;
     unreadCount.value = 0;
     _isInitialized = false;
     try {

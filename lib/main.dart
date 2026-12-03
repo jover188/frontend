@@ -87,8 +87,8 @@ class _SchoolAttendanceAppState extends State<SchoolAttendanceApp> {
     // Global listener for expired/unauthenticated session
     ApiClient().onUnauthenticated = () {
       PushNotificationService().resetRegistrationState();
-      if (_isSessionDialogActive) return;
       RealtimeNotificationService().stop();
+      if (_isSessionDialogActive) return;
       navigatorKey.currentState?.pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const LoginScreen()),
         (route) => false,
