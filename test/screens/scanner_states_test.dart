@@ -247,4 +247,86 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'scanner does not report Event Has Ended when Laravel serializes today Manila date as yesterday UTC ISO',
+      (tester) async {
+    final now = DateTime.now();
+    // Midnight of today (+08:00) expressed in UTC is yesterday T16:00:00.000000Z
+    final todayMidnightUtcFromManila =
+        DateTime.utc(now.year, now.month, now.day).subtract(const Duration(hours: 8));
+    final laravelEventDateIso = todayMidnightUtcFromManila.toIso8601String();
+
+    final event = EventModel.fromJson({
+      'id': 99,
+      'title': 'Late Afternoon Seminar',
+      'description': 'Active today until 23:59',
+      'venue': 'Auditorium',
+      'event_date': laravelEventDateIso,
+      'start_time': '00:00:00',
+      'end_time': '23:59:59',
+      'registration_start':
+          DateTime(now.year, now.month, now.day, 0, 0).subtract(const Duration(hours: 2)).toIso8601String(),
+      'registration_end':
+          DateTime(now.year, now.month, now.day, 0, 0).subtract(const Duration(hours: 1)).toIso8601String(),
+      'current_registered_count': 5,
+      'late_grace_period_minutes': 15,
+      'walk_in_allowed': false,
+      'status': 'published',
+    });
+
+    await tester.pumpWidget(
+      AppTestHost(
+        child: QrScannerScreen(
+          event: event,
+          cameraSupportedOverride: true,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Event Has Ended'), findsNothing);
+    expect(
+      find.textContaining('This event has ended and is no longer accepting'),
+      findsNothing,
+    );
+    expect(find.textContaining('Scanning Active'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'scanner stops and displays Event Has Ended only when actual end datetime has passed',
+      (tester) async {
+    final past = DateTime.now().subtract(const Duration(days: 1));
+    final pastDate =
+        '${past.year.toString().padLeft(4, '0')}-${past.month.toString().padLeft(2, '0')}-${past.day.toString().padLeft(2, '0')}';
+
+    final endedEvent = EventModel(
+      id: 100,
+      title: 'Finished Seminar',
+      description: 'Already ended',
+      venue: 'Main Hall',
+      eventDate: pastDate,
+      startTime: '09:00:00',
+      endTime: '17:00:00',
+      currentRegisteredCount: 15,
+      lateGracePeriodMinutes: 15,
+      walkInAllowed: false,
+      status: 'ongoing',
+    );
+
+    await tester.pumpWidget(
+      AppTestHost(
+        child: QrScannerScreen(
+          event: endedEvent,
+          cameraSupportedOverride: true,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Event Has Ended'), findsOneWidget);
+    expect(find.textContaining('Scanning Active'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

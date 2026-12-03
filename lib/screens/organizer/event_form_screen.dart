@@ -107,7 +107,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
     _walkInAllowed = e?.walkInAllowed ?? false;
 
     final rawEventDate = e?.eventDate.isNotEmpty == true
-        ? e!.eventDate.split('T').first
+        ? EventModel.formatEventDate(e!.eventDate)
         : defaultDate;
 
     _titleController = TextEditingController(text: e?.title ?? '');
@@ -303,7 +303,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
         }
         if (data['event_date'] != null) {
           _eventDateController.text =
-              data['event_date'].toString().split('T').first;
+              EventModel.formatEventDate(data['event_date'].toString());
         }
       });
     }

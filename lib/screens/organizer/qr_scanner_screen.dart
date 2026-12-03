@@ -113,6 +113,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     if (widget.initialScanError != oldWidget.initialScanError) {
       _activeScanError = widget.initialScanError;
     }
+    if (widget.event != oldWidget.event && !widget.event.isEnded) {
+      _isLocallyExpired = false;
+    }
     _checkExpiration();
   }
 

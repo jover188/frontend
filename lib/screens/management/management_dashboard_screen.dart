@@ -17,6 +17,7 @@ import '../../core/widgets/section_header.dart';
 import '../../core/widgets/stat_metric_card.dart';
 import '../../core/widgets/status_badge.dart';
 import '../../core/widgets/theme_toggle_button.dart';
+import '../../models/event_model.dart';
 import '../auth/login_screen.dart';
 import '../common/ai_assistant_chat_screen.dart';
 import '../common/notifications_screen.dart';
@@ -780,7 +781,8 @@ class _ManagementEventReadOnlyCard extends StatelessWidget {
     final d = context.design;
     final eventId = (eventMap['id'] as num?)?.toInt();
     final title = eventMap['title']?.toString() ?? 'Event';
-    final eventDate = eventMap['event_date']?.toString().split('T').first ?? '';
+    final eventDate =
+        EventModel.formatEventDate(eventMap['event_date']?.toString());
     final venue = eventMap['venue']?.toString() ?? '';
     final attendedCount = eventMap['attendances_count'] ?? 0;
 

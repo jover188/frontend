@@ -69,7 +69,7 @@ class _EventCardState extends State<EventCard> {
   bool _isHovered = false;
 
   (String month, String day) _parseDateTile(String rawDate) {
-    final parsed = DateTime.tryParse(rawDate);
+    final parsed = EventModel.parseEventDate(rawDate);
     if (parsed != null) {
       return (
         DateFormat('MMM').format(parsed).toUpperCase(),

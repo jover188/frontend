@@ -348,7 +348,7 @@ class _EventDetailScreenState extends State<EventDetailScreen> {
               _EventInfoRow(
                 icon: LucideIcons.calendar,
                 text:
-                    '${event.eventDate} • ${event.startTime} - ${event.endTime}',
+                    '${event.formattedEventDate} • ${event.startTime} - ${event.endTime}',
               ),
               SizedBox(height: d.sm),
               _EventInfoRow(

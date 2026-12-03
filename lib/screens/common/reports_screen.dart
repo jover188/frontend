@@ -1028,7 +1028,7 @@ class _ReportRowItemCard extends StatelessWidget {
         'ID: ${student['student_id_number']}',
       if (student['course'] != null) student['course'].toString(),
       if (event['event_date'] != null)
-        event['event_date'].toString().split('T').first,
+        EventModel.formatEventDate(event['event_date'].toString()),
       if (item['check_in_time'] != null)
         'Check-In: ${item['check_in_time'].toString().replaceAll('T', ' ').split('.').first}',
     ].join(' • ');
