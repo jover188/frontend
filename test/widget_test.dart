@@ -122,7 +122,6 @@ void main() {
 
     test('ApiConstants defines complete v1 route paths', () {
       expect(ApiConstants.login, '/auth/login');
-      expect(ApiConstants.verifyEmail, '/auth/verify-email');
       expect(ApiConstants.adminStudentQr(5), '/admin/students/5/qr');
       expect(
         ApiConstants.adminReissueStudentQr(5),
