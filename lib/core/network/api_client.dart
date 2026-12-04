@@ -237,12 +237,16 @@ class ApiClient {
     }
 
     if (response.statusCode == 401) {
-      clearSession();
-      if (jsonBody is Map<String, dynamic> &&
-          jsonBody['error_code'] == 'ERR_SESSION_TERMINATED') {
-        onSessionTerminated?.call();
-      } else {
-        onUnauthenticated?.call();
+      final errorCode = jsonBody is Map<String, dynamic>
+          ? jsonBody['error_code']?.toString()
+          : null;
+      if (errorCode != 'ERR_INVALID_CREDENTIALS') {
+        clearSession();
+        if (errorCode == 'ERR_SESSION_TERMINATED') {
+          onSessionTerminated?.call();
+        } else {
+          onUnauthenticated?.call();
+        }
       }
     }
 

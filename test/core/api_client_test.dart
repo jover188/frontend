@@ -111,6 +111,35 @@ void main() {
       expect(unauthenticatedCalled, isTrue);
     });
 
+    test('401 with ERR_INVALID_CREDENTIALS does not trigger onUnauthenticated or onSessionTerminated', () async {
+      bool sessionTerminatedCalled = false;
+      bool unauthenticatedCalled = false;
+
+      ApiClient().onSessionTerminated = () {
+        sessionTerminatedCalled = true;
+      };
+      ApiClient().onUnauthenticated = () {
+        unauthenticatedCalled = true;
+      };
+
+      final response = http.Response(
+        json.encode({
+          'success': false,
+          'error_code': 'ERR_INVALID_CREDENTIALS',
+          'message': 'Invalid credentials provided.',
+        }),
+        401,
+        headers: {'content-type': 'application/json'},
+      );
+
+      final apiResponse = ApiClient().handleResponseForTesting(response);
+
+      expect(apiResponse.statusCode, 401);
+      expect(apiResponse.message, 'Invalid credentials provided.');
+      expect(sessionTerminatedCalled, isFalse);
+      expect(unauthenticatedCalled, isFalse);
+    });
+
     test('401 with non-JSON or generic error triggers onUnauthenticated', () async {
       bool sessionTerminatedCalled = false;
       bool unauthenticatedCalled = false;
