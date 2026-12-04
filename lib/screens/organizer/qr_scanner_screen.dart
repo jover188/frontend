@@ -25,6 +25,8 @@ class QrScannerScreen extends StatefulWidget {
   final bool? cameraSupportedOverride;
   final bool initialIsProcessing;
   final String initialMode;
+  @visibleForTesting
+  final DateTime Function()? nowProvider;
 
   const QrScannerScreen({
     super.key,
@@ -33,7 +35,8 @@ class QrScannerScreen extends StatefulWidget {
     this.initialScanError,
     this.cameraSupportedOverride,
     this.initialIsProcessing = false,
-    this.initialMode = 'check_in',
+    this.initialMode = 'auto',
+    this.nowProvider,
   });
 
   @override
@@ -41,66 +44,186 @@ class QrScannerScreen extends StatefulWidget {
 }
 
 class _QrScannerScreenState extends State<QrScannerScreen> {
+  static const String _beforeStartMessage =
+      'Attendance scanning will open when the event starts.';
+  static const String _endedMessage =
+      'This event has ended. Attendance scanning is closed.';
+
   MobileScannerController? _scannerController;
+  late EventModel _event;
   late String _mode;
   late bool _isProcessing;
+  bool _isRefreshingEvent = false;
   Map<String, dynamic>? _activeScanResult;
+  String? _activeScanMessage;
   String? _activeScanError;
+  String? _activeDuplicateCode;
+  Map<String, dynamic>? _activeDuplicateDetails;
   bool _isLocallyExpired = false;
+  bool _wasBeforeStart = false;
+  bool _blockedByServerBeforeStart = false;
   Timer? _expirationCheckTimer;
 
-  bool get _isEventScannable {
-    final statusNorm = widget.event.status.trim().toLowerCase();
-    final isStatusActive = statusNorm == 'published' || statusNorm == 'ongoing';
-    return isStatusActive && !widget.event.isEnded && !_isLocallyExpired;
+  DateTime _now() => (widget.nowProvider ?? DateTime.now)();
+
+  bool get _isStatusActive {
+    final statusNorm = _event.status.trim().toLowerCase();
+    return statusNorm == 'published' || statusNorm == 'ongoing';
   }
+
+  bool get _isEventEnded =>
+      _isLocallyExpired || _event.hasEnded(now: _now());
+
+  bool get _isEventBeforeStart =>
+      _isStatusActive && !_isEventEnded && !_event.hasStarted(now: _now());
+
+  bool get _isEventScannable =>
+      _isStatusActive && !_isEventBeforeStart && !_isEventEnded;
 
   bool get _isCameraSupported =>
       widget.cameraSupportedOverride ??
       (defaultTargetPlatform != TargetPlatform.linux);
 
-  bool get _shouldMountCamera =>
-      _isEventScannable &&
-      _isCameraSupported &&
-      widget.initialScanResult == null &&
-      widget.initialScanError == null &&
-      !widget.initialIsProcessing;
+  bool get _hasScanFeedback =>
+      _isProcessing ||
+      _activeScanResult != null ||
+      _activeDuplicateCode != null ||
+      (_activeScanError != null && _activeScanError!.isNotEmpty);
+
+  bool get _shouldMountCamera => _isEventScannable && _isCameraSupported;
+
+  bool get _isScanningActive => _shouldMountCamera && !_hasScanFeedback;
 
   @override
   void initState() {
     super.initState();
+    _event = widget.event;
     _mode = widget.initialMode;
     _isProcessing = widget.initialIsProcessing;
     _activeScanResult = widget.initialScanResult;
     _activeScanError = widget.initialScanError;
 
-    _checkExpiration();
+    _syncScheduleState(initial: true);
     _expirationCheckTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _checkExpiration();
+      _syncScheduleState();
     });
 
     if (_shouldMountCamera) {
-      _scannerController = MobileScannerController();
+      _scannerController = MobileScannerController(autoStart: _isScanningActive);
     }
   }
 
-  void _checkExpiration() {
-    if (_isLocallyExpired) return;
-    if (widget.event.isEnded) {
-      if (mounted) {
+  void _syncScheduleState({bool initial = false}) {
+    final now = _now();
+    final ended = _isLocallyExpired || _event.hasEnded(now: now);
+    final beforeStart = _isStatusActive && !ended && !_event.hasStarted(now: now);
+    final scannable = _isStatusActive && !beforeStart && !ended;
+
+    if (ended) {
+      _scannerController?.stop();
+      if (initial) {
+        _isLocallyExpired = true;
+        _wasBeforeStart = false;
+        _activeScanError ??= _endedMessage;
+        return;
+      }
+      if (!_isLocallyExpired && mounted) {
         setState(() {
           _isLocallyExpired = true;
-          _activeScanError =
-              'This event has ended and is no longer accepting attendance scans.';
+          _wasBeforeStart = false;
+          _activeScanError = _endedMessage;
         });
-        _scannerController?.stop();
       }
+      return;
+    }
+
+    if (beforeStart) {
+      _scannerController?.stop();
+      if (initial) {
+        _wasBeforeStart = true;
+        return;
+      }
+      if (!_wasBeforeStart && mounted) {
+        setState(() {
+          _wasBeforeStart = true;
+        });
+      }
+      return;
+    }
+
+    // Event is now active and scannable
+    if (scannable &&
+        !_blockedByServerBeforeStart &&
+        (_wasBeforeStart ||
+            (!_isLocallyExpired &&
+                _scannerController == null &&
+                _shouldMountCamera))) {
+      if (initial) {
+        _wasBeforeStart = false;
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _wasBeforeStart = false;
+          if (_activeScanError == _beforeStartMessage ||
+              _activeScanError == _endedMessage) {
+            _activeScanError = null;
+          }
+          if (_shouldMountCamera && _scannerController == null) {
+            _scannerController =
+                MobileScannerController(autoStart: _isScanningActive);
+          }
+        });
+        if (_isScanningActive) {
+          _scannerController?.start();
+        }
+      }
+    }
+  }
+
+  Future<void> _refreshEventSchedule() async {
+    if (_isRefreshingEvent) return;
+    setState(() => _isRefreshingEvent = true);
+    final response = await ApiClient().get(ApiConstants.eventDetail(_event.id));
+    if (!mounted) return;
+    setState(() {
+      _isRefreshingEvent = false;
+      if (response.success && response.data is Map) {
+        _event = EventModel.fromJson(
+          Map<String, dynamic>.from(response.data as Map),
+        );
+        if (_event.hasStarted(now: _now())) {
+          _blockedByServerBeforeStart = false;
+        }
+        if (!_event.hasEnded(now: _now())) {
+          _isLocallyExpired = false;
+          if (_activeScanError == _endedMessage ||
+              _activeScanError == _beforeStartMessage) {
+            _activeScanError = null;
+          }
+        }
+      }
+    });
+    _syncScheduleState();
+    if (_shouldMountCamera && _scannerController == null && mounted) {
+      setState(() {
+        _scannerController =
+            MobileScannerController(autoStart: _isScanningActive);
+      });
+    } else if (!_isScanningActive) {
+      _scannerController?.stop();
     }
   }
 
   @override
   void didUpdateWidget(covariant QrScannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.event != oldWidget.event) {
+      _event = widget.event;
+      if (!_event.hasEnded(now: _now())) {
+        _isLocallyExpired = false;
+      }
+    }
     if (widget.initialMode != oldWidget.initialMode) {
       _mode = widget.initialMode;
     }
@@ -109,14 +232,20 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     }
     if (widget.initialScanResult != oldWidget.initialScanResult) {
       _activeScanResult = widget.initialScanResult;
+      _activeScanMessage = null;
     }
     if (widget.initialScanError != oldWidget.initialScanError) {
       _activeScanError = widget.initialScanError;
+      _activeDuplicateCode = null;
+      _activeDuplicateDetails = null;
     }
-    if (widget.event != oldWidget.event && !widget.event.isEnded) {
-      _isLocallyExpired = false;
+    _syncScheduleState();
+    if (_shouldMountCamera && _scannerController == null) {
+      _scannerController =
+          MobileScannerController(autoStart: _isScanningActive);
+    } else if (!_isScanningActive) {
+      _scannerController?.stop();
     }
-    _checkExpiration();
   }
 
   @override
@@ -131,8 +260,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       context,
       MaterialPageRoute(
         builder: (_) => LiveAttendanceScreen(
-          eventId: widget.event.id,
-          eventTitle: widget.event.title,
+          eventId: _event.id,
+          eventTitle: _event.title,
           canCorrect: true,
         ),
       ),
@@ -148,7 +277,11 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     if (_isProcessing || !_isEventScannable) return;
     setState(() {
       _activeScanResult = null;
+      _activeScanMessage = null;
       _activeScanError = null;
+      _activeDuplicateCode = null;
+      _activeDuplicateDetails = null;
+      _blockedByServerBeforeStart = false;
     });
     _scannerController?.start();
   }
@@ -156,16 +289,28 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   Future<void> _onDetect(BarcodeCapture capture) async {
     if (_isProcessing ||
         _activeScanResult != null ||
+        _activeDuplicateCode != null ||
         _activeScanError != null) {
       return;
     }
 
-    if (!_isEventScannable) {
+    final now = _now();
+    if (_event.hasEnded(now: now) || _isLocallyExpired) {
       _scannerController?.stop();
       setState(() {
         _isLocallyExpired = true;
-        _activeScanError =
-            'This event has ended and is no longer accepting attendance scans.';
+        _activeScanError = _endedMessage;
+      });
+      return;
+    }
+
+    if (!_isStatusActive || !_event.hasStarted(now: now)) {
+      _scannerController?.stop();
+      setState(() {
+        _wasBeforeStart = _isStatusActive && !_event.hasStarted(now: now);
+        _activeScanError = _isStatusActive
+            ? _beforeStartMessage
+            : "Attendance cannot be recorded for an event in '${_event.status}' status.";
       });
       return;
     }
@@ -186,12 +331,15 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     setState(() {
       _isProcessing = true;
       _activeScanResult = null;
+      _activeScanMessage = null;
       _activeScanError = null;
+      _activeDuplicateCode = null;
+      _activeDuplicateDetails = null;
     });
     _scannerController?.stop();
 
     final response = await ApiClient().post(
-      ApiConstants.scanAttendance(widget.event.id),
+      ApiConstants.scanAttendance(_event.id),
       {
         'qr_token': rawValue,
         'mode': _mode,
@@ -200,15 +348,111 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
     if (!mounted) return;
 
+    final errorCode = response.rawBody?['error_code']?.toString();
+
+    if (response.success && response.data is Map) {
+      final resultMap = Map<String, dynamic>.from(response.data as Map);
+      final serverMsg = response.message;
+      if (serverMsg != null &&
+          serverMsg.trim().isNotEmpty &&
+          (resultMap['message'] == null ||
+              resultMap['message'].toString().trim().isEmpty)) {
+        resultMap['message'] = serverMsg;
+      }
+      setState(() {
+        _isProcessing = false;
+        _activeScanResult = resultMap;
+        _activeScanMessage = serverMsg;
+        _activeScanError = null;
+        _activeDuplicateCode = null;
+        _activeDuplicateDetails = null;
+      });
+      return;
+    }
+
+    if (!response.success) {
+      if (errorCode == 'ERR_EVENT_NOT_STARTED') {
+        _scannerController?.stop();
+        setState(() {
+          _isProcessing = false;
+          _wasBeforeStart = true;
+          _blockedByServerBeforeStart = true;
+          _activeScanResult = null;
+          _activeScanMessage = null;
+          _activeDuplicateCode = null;
+          _activeDuplicateDetails = null;
+          _activeScanError = response.message ?? _beforeStartMessage;
+        });
+        _syncScheduleState();
+        return;
+      }
+
+      if (errorCode == 'ERR_EVENT_NOT_ACTIVE') {
+        final msg = (response.message ?? '').toLowerCase();
+        final isEndedOrCompleted = msg.contains('ended') ||
+            msg.contains('completed') ||
+            _event.hasEnded(now: _now());
+        if (isEndedOrCompleted) {
+          _scannerController?.stop();
+        }
+        setState(() {
+          _isProcessing = false;
+          if (isEndedOrCompleted) {
+            _isLocallyExpired = true;
+            _wasBeforeStart = false;
+          }
+          _activeScanResult = null;
+          _activeScanMessage = null;
+          _activeDuplicateCode = null;
+          _activeDuplicateDetails = null;
+          _activeScanError = response.message ??
+              (isEndedOrCompleted
+                  ? _endedMessage
+                  : 'Event is not active for attendance scanning.');
+        });
+        if (isEndedOrCompleted) {
+          _syncScheduleState();
+        }
+        return;
+      }
+
+      if (errorCode == 'ERR_DUPLICATE_CHECK_IN' ||
+          errorCode == 'ERR_ALREADY_CHECKED_OUT') {
+        setState(() {
+          _isProcessing = false;
+          _activeScanResult = null;
+          _activeScanMessage = null;
+          _activeDuplicateCode = errorCode;
+          _activeDuplicateDetails = response.data is Map
+              ? Map<String, dynamic>.from(response.data as Map)
+              : null;
+          _activeScanError = response.message ??
+              (errorCode == 'ERR_DUPLICATE_CHECK_IN'
+                  ? 'Student has already checked in.'
+                  : 'Student has already checked out.');
+        });
+        return;
+      }
+
+      setState(() {
+        _isProcessing = false;
+        _activeScanResult = null;
+        _activeScanMessage = null;
+        _activeDuplicateCode = null;
+        _activeDuplicateDetails = null;
+        _activeScanError = response.message ?? 'Attendance scan failed.';
+      });
+      return;
+    }
+
     setState(() {
       _isProcessing = false;
-      if (response.success && response.data is Map<String, dynamic>) {
-        _activeScanResult = Map<String, dynamic>.from(
-          response.data as Map<String, dynamic>,
-        );
-      } else {
-        _activeScanError = response.message ?? 'Attendance scan failed.';
-      }
+      _activeScanResult = null;
+      _activeScanMessage = null;
+      _activeDuplicateCode = null;
+      _activeDuplicateDetails = null;
+      _activeScanError =
+          response.message ?? 'Unexpected response received from server.';
     });
   }
 
@@ -223,11 +467,20 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final stackModes = constraints.maxWidth < 340 ||
+          final stackModes = constraints.maxWidth < 460 ||
               MediaQuery.textScalerOf(context).scale(1) >= 1.5;
+          final autoOption = _ModeToggleOption(
+            key: const ValueKey<String>('scanner-mode-auto'),
+            label: 'Auto (In / Out)',
+            selected: _mode == 'auto',
+            activeColor: d.primary,
+            activeBg: d.selection,
+            disabled: _isProcessing,
+            onTap: () => _selectMode('auto'),
+          );
           final checkInOption = _ModeToggleOption(
             key: const ValueKey<String>('scanner-mode-check-in'),
-            label: 'Check-In (Arrival)',
+            label: 'Check-In Only',
             selected: _mode == 'check_in',
             activeColor: d.success,
             activeBg: d.successBackground,
@@ -236,7 +489,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           );
           final checkOutOption = _ModeToggleOption(
             key: const ValueKey<String>('scanner-mode-check-out'),
-            label: 'Check-Out (Departure)',
+            label: 'Check-Out Only',
             selected: _mode == 'check_out',
             activeColor: d.information,
             activeBg: d.informationBackground,
@@ -248,6 +501,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                autoOption,
+                SizedBox(height: d.xs),
                 checkInOption,
                 SizedBox(height: d.xs),
                 checkOutOption,
@@ -257,6 +512,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
           return Row(
             children: [
+              Expanded(child: autoOption),
+              SizedBox(width: d.xs),
               Expanded(child: checkInOption),
               SizedBox(width: d.xs),
               Expanded(child: checkOutOption),
@@ -296,21 +553,27 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                widget.event.title,
+                _event.title,
                 style: d.cardTitle,
               ),
               SizedBox(height: d.xs),
               Text(
-                '${widget.event.venue} • ${widget.event.eventDate}',
+                '${_event.venue} • ${_event.formattedEventDate} • ${EventCard.formatTimeRange(_event.startTime, _event.endTime)}',
                 style: d.supporting,
               ),
             ],
           ),
           StatusBadge(
-            status: (widget.event.isEnded || _isLocallyExpired)
+            status: _isEventEnded
                 ? 'completed'
-                : widget.event.status,
-            label: (widget.event.isEnded || _isLocallyExpired) ? 'ENDED' : null,
+                : _isEventBeforeStart
+                    ? 'pending'
+                    : _event.status,
+            label: _isEventEnded
+                ? 'ENDED'
+                : _isEventBeforeStart
+                    ? 'NOT STARTED'
+                    : null,
           ),
         ],
       ),
@@ -319,7 +582,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
   Widget _buildNonActiveEventNotice(BuildContext context) {
     final d = context.design;
-    final isEnded = widget.event.isEnded || _isLocallyExpired;
+    final isEnded = _isEventEnded;
+    final isBeforeStart = _isEventBeforeStart;
 
     return Container(
       padding: EdgeInsets.all(d.lg),
@@ -350,7 +614,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                   borderRadius: BorderRadius.circular(d.radiusControl),
                 ),
                 child: Icon(
-                  isEnded ? LucideIcons.clock : LucideIcons.lock,
+                  (isEnded || isBeforeStart)
+                      ? LucideIcons.clock
+                      : LucideIcons.lock,
                   color: d.warning,
                   size: 22,
                 ),
@@ -363,13 +629,23 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                     Text(
                       isEnded
                           ? 'Event Has Ended'
-                          : 'Scanning Not Active for This Event State',
+                          : isBeforeStart
+                              ? 'Event Has Not Started'
+                              : 'Scanning Not Active for This Event State',
                       style: d.cardTitle,
                     ),
                     SizedBox(height: d.xs),
                     StatusBadge(
-                      status: isEnded ? 'completed' : widget.event.status,
-                      label: isEnded ? 'ENDED' : null,
+                      status: isEnded
+                          ? 'completed'
+                          : isBeforeStart
+                              ? 'pending'
+                              : _event.status,
+                      label: isEnded
+                          ? 'ENDED'
+                          : isBeforeStart
+                              ? 'NOT STARTED'
+                              : null,
                     ),
                   ],
                 ),
@@ -379,8 +655,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           SizedBox(height: d.md),
           Text(
             isEnded
-                ? 'This event has reached its scheduled end date and time (${EventCard.formatTimeRange(widget.event.startTime, widget.event.endTime)}). New attendance scans are no longer accepted.'
-                : 'QR attendance scanning is only available when an event is published or ongoing. This event is currently ${widget.event.status.replaceAll('_', ' ')}.',
+                ? _endedMessage
+                : isBeforeStart
+                    ? _beforeStartMessage
+                    : 'QR attendance scanning is only available when an event is published or ongoing. This event is currently ${_event.status.replaceAll('_', ' ')}.',
             style: d.body,
           ),
           SizedBox(height: d.lg),
@@ -478,10 +756,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               ),
             );
 
-            final isCameraActive = _scannerController != null &&
-                !_isProcessing &&
-                _activeScanResult == null &&
-                _activeScanError == null;
+            final isCameraActive = _scannerController != null && _isScanningActive;
 
             return Stack(
               fit: StackFit.expand,
@@ -493,6 +768,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                   )
                 else
                   const ColoredBox(color: Colors.black87),
+                if (!isCameraActive && !_isProcessing)
+                  Container(
+                    color: Colors.black.withValues(alpha: 0.45),
+                  ),
                 Center(
                   child: Container(
                     key: const ValueKey<String>('scanner-reticle'),
@@ -546,7 +825,11 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              'Scanning Active • Align permanent student QR code',
+                              isCameraActive
+                                  ? 'Scanning Active • Align permanent student QR code'
+                                  : _isProcessing
+                                      ? 'Processing Scan…'
+                                      : 'Scanner Paused • Tap Scan Next to resume',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: d.supporting.copyWith(
@@ -580,11 +863,26 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     final d = context.design;
     final hasScanState = _isProcessing ||
         _activeScanResult != null ||
+        _activeDuplicateCode != null ||
         (_activeScanError != null && _activeScanError!.isNotEmpty);
 
+    final effectiveScanResult = _activeScanResult == null
+        ? null
+        : (_activeScanMessage != null &&
+                _activeScanMessage!.trim().isNotEmpty &&
+                (_activeScanResult!['message'] == null ||
+                    _activeScanResult!['message'].toString().trim().isEmpty))
+            ? <String, dynamic>{
+                ..._activeScanResult!,
+                'message': _activeScanMessage,
+              }
+            : _activeScanResult;
+
     final scanResultWidget = ScanResultContent(
-      result: _activeScanResult,
+      result: effectiveScanResult,
       errorMessage: _activeScanError,
+      errorCode: _activeDuplicateCode,
+      duplicateData: _activeDuplicateDetails,
       mode: _mode,
       isProcessing: _isProcessing,
       onScanNext: _clearScanFeedback,
@@ -592,7 +890,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     );
 
     return AppPageScaffold(
-      title: 'QR Scanner — ${widget.event.title}',
+      title: 'QR Scanner — ${_event.title}',
       actions: [
         if (_shouldMountCamera && _scannerController != null) ...[
           IconButton(
@@ -606,6 +904,12 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             onPressed: () => _scannerController?.switchCamera(),
           ),
         ],
+        IconButton(
+          key: const ValueKey<String>('scanner-refresh-button'),
+          tooltip: 'Refresh Event Schedule',
+          icon: const Icon(LucideIcons.refreshCw, size: 20),
+          onPressed: _isRefreshingEvent ? null : _refreshEventSchedule,
+        ),
         IconButton(
           tooltip: 'Attendance Records',
           icon: const Icon(LucideIcons.clipboardCheck, size: 20),

@@ -6,11 +6,14 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_spinner.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../models/event_model.dart';
 
 /// Camera-free presentation widget for QR attendance scan results and errors.
 class ScanResultContent extends StatelessWidget {
   final Map<String, dynamic>? result;
   final String? errorMessage;
+  final String? errorCode;
+  final Map<String, dynamic>? duplicateData;
   final String mode;
   final bool isProcessing;
   final VoidCallback onScanNext;
@@ -20,6 +23,8 @@ class ScanResultContent extends StatelessWidget {
     super.key,
     this.result,
     this.errorMessage,
+    this.errorCode,
+    this.duplicateData,
     required this.mode,
     this.isProcessing = false,
     required this.onScanNext,
@@ -40,6 +45,209 @@ class ScanResultContent extends StatelessWidget {
         .toUpperCase();
   }
 
+  static String _formatTimestamp(dynamic raw) => EventModel.formatTimestamp(raw);
+
+  static BoxDecoration _cardDecoration(
+    AppDesignTokens d, {
+    Color? borderColor,
+    double borderWidth = 1.0,
+    Color? shadowColor,
+  }) {
+    return BoxDecoration(
+      color: d.card,
+      borderRadius: BorderRadius.circular(d.radiusCard),
+      border: Border.all(
+        color: borderColor ??
+            (d.isDark ? d.border : d.authDark.withValues(alpha: 0.08)),
+        width: borderWidth,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: shadowColor ?? d.authDark.withValues(alpha: 0.04),
+          offset: Offset(0, shadowColor != null ? 4 : 2),
+          blurRadius: shadowColor != null ? 12 : 8,
+        ),
+      ],
+    );
+  }
+
+  bool get _isDuplicateError =>
+      errorCode == 'ERR_DUPLICATE_CHECK_IN' ||
+      errorCode == 'ERR_ALREADY_CHECKED_OUT';
+
+  Widget _buildDuplicateCard(BuildContext context, AppDesignTokens d) {
+    final isAlreadyCheckedOut = errorCode == 'ERR_ALREADY_CHECKED_OUT';
+    final title =
+        isAlreadyCheckedOut ? 'Already Checked Out' : 'Already Checked In';
+    final badgeLabel =
+        isAlreadyCheckedOut ? 'ALREADY CHECKED OUT' : 'ALREADY CHECKED IN';
+    final details = duplicateData ?? const <String, dynamic>{};
+    final student = details['student'] is Map
+        ? Map<String, dynamic>.from(details['student'] as Map)
+        : const <String, dynamic>{};
+    final studentName = student['full_name']?.toString().trim() ?? '';
+    final studentId = student['student_id_number']?.toString().trim() ?? '';
+    final checkInTime = _formatTimestamp(details['check_in_time']);
+    final checkOutTime = _formatTimestamp(details['check_out_time']);
+    final isAutoCheckedOut = details['auto_checked_out'] == true ||
+        details['auto_checked_out'] == 1;
+    final message = (errorMessage != null && errorMessage!.trim().isNotEmpty)
+        ? errorMessage!.trim()
+        : (isAlreadyCheckedOut
+            ? 'This student has already completed check-out for this event.'
+            : 'This student has already checked in for this event.');
+
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: '$title: $message',
+      child: EntranceFader(
+        duration: const Duration(milliseconds: 250),
+        offset: const Offset(0.0, 6.0),
+        child: Container(
+          padding: EdgeInsets.all(d.lg),
+          decoration: _cardDecoration(
+            d,
+            borderColor: d.warning,
+            borderWidth: 1.5,
+            shadowColor: d.warning.withValues(alpha: 0.12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: EdgeInsets.all(d.sm),
+                    decoration: BoxDecoration(
+                      color: d.warningBackground,
+                      borderRadius: BorderRadius.circular(d.radiusControl),
+                    ),
+                    child: Icon(
+                      LucideIcons.info,
+                      color: d.warning,
+                      size: 22,
+                    ),
+                  ),
+                  SizedBox(width: d.gap),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: d.cardTitle, softWrap: true),
+                        SizedBox(height: d.xs),
+                        StatusBadge(
+                          status: 'late',
+                          label: badgeLabel,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: d.md),
+              if (studentName.isNotEmpty) ...[
+                Text(
+                  studentName,
+                  style: d.body.copyWith(fontWeight: FontWeight.w700),
+                  softWrap: true,
+                ),
+                if (studentId.isNotEmpty) ...[
+                  SizedBox(height: d.xs),
+                  Text(
+                    'Student ID: $studentId',
+                    style: d.supporting,
+                  ),
+                ],
+                SizedBox(height: d.sm),
+              ],
+              Text(
+                message,
+                style: d.body,
+                softWrap: true,
+              ),
+              if (checkInTime.isNotEmpty ||
+                  checkOutTime.isNotEmpty ||
+                  isAutoCheckedOut) ...[
+                SizedBox(height: d.md),
+                Container(
+                  padding: EdgeInsets.all(d.gap),
+                  decoration: BoxDecoration(
+                    color: d.warningBackground.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(d.radiusControl),
+                    border: Border.all(
+                      color: d.warning.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (isAlreadyCheckedOut && checkOutTime.isNotEmpty) ...[
+                        Text(
+                          'Check-Out Time: $checkOutTime',
+                          style: d.supporting.copyWith(
+                            color: d.foreground,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      if (checkInTime.isNotEmpty) ...[
+                        if (isAlreadyCheckedOut && checkOutTime.isNotEmpty)
+                          SizedBox(height: d.xs),
+                        Text(
+                          'Check-In Time: $checkInTime',
+                          style: d.supporting.copyWith(
+                            color: !isAlreadyCheckedOut
+                                ? d.foreground
+                                : d.mutedForeground,
+                            fontWeight: !isAlreadyCheckedOut
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                      if (isAlreadyCheckedOut && isAutoCheckedOut) ...[
+                        if (checkInTime.isNotEmpty || checkOutTime.isNotEmpty)
+                          SizedBox(height: d.xs),
+                        Text(
+                          'Note: This student was auto-checked out when the event ended.',
+                          style: d.supporting.copyWith(
+                            color: d.warningForeground,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          softWrap: true,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              SizedBox(height: d.lg),
+              AppButton(
+                key: const ValueKey<String>('scan-duplicate-next-button'),
+                label: 'Scan Next QR Code',
+                pill: true,
+                icon: LucideIcons.scanLine,
+                onPressed: onScanNext,
+              ),
+              if (onOpenAttendance != null) ...[
+                SizedBox(height: d.sm),
+                AppButton(
+                  label: 'View attendance',
+                  variant: AppButtonVariant.outline,
+                  pill: true,
+                  icon: LucideIcons.clipboardCheck,
+                  onPressed: onOpenAttendance,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = context.design;
@@ -51,20 +259,7 @@ class ScanResultContent extends StatelessWidget {
         label: 'Validating QR attendance token with server',
         child: Container(
           padding: EdgeInsets.all(d.lg),
-          decoration: BoxDecoration(
-            color: d.card,
-            borderRadius: BorderRadius.circular(d.radiusCard),
-            border: Border.all(
-              color: d.isDark ? d.border : d.authDark.withValues(alpha: 0.08),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: d.authDark.withValues(alpha: 0.04),
-                offset: const Offset(0, 2),
-                blurRadius: 8,
-              ),
-            ],
-          ),
+          decoration: _cardDecoration(d),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -87,6 +282,10 @@ class ScanResultContent extends StatelessWidget {
       );
     }
 
+    if (_isDuplicateError) {
+      return _buildDuplicateCard(context, d);
+    }
+
     if (errorMessage != null && errorMessage!.trim().isNotEmpty) {
       return Semantics(
         container: true,
@@ -97,20 +296,11 @@ class ScanResultContent extends StatelessWidget {
           offset: const Offset(0.0, 6.0),
           child: Container(
             padding: EdgeInsets.all(d.lg),
-            decoration: BoxDecoration(
-              color: d.card,
-              borderRadius: BorderRadius.circular(d.radiusCard),
-              border: Border.all(
-                color: d.destructive,
-                width: 1.5,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: d.destructive.withValues(alpha: 0.12),
-                  offset: const Offset(0, 4),
-                  blurRadius: 12,
-                ),
-              ],
+            decoration: _cardDecoration(
+              d,
+              borderColor: d.destructive,
+              borderWidth: 1.5,
+              shadowColor: d.destructive.withValues(alpha: 0.12),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -150,6 +340,7 @@ class ScanResultContent extends StatelessWidget {
                 Text(
                   errorMessage!,
                   style: d.body,
+                  softWrap: true,
                 ),
                 SizedBox(height: d.lg),
                 AppButton(
@@ -177,35 +368,29 @@ class ScanResultContent extends StatelessWidget {
     }
 
     if (result == null) {
+      final idleTitle = switch (mode) {
+        'check_out' => 'Ready for Check-Out Scan',
+        'check_in' => 'Ready for Check-In Scan',
+        _ => 'Ready for Auto Scan (In / Out)',
+      };
+      final idleSubtitle = mode == 'auto'
+          ? 'Align the student’s permanent 64-character QR code inside the reticle. First scan checks in; second scan checks out.'
+          : 'Align the student’s permanent 64-character QR code inside the reticle. Verify their identity card after each scan.';
+
       return Container(
         padding: EdgeInsets.all(d.lg),
-        decoration: BoxDecoration(
-          color: d.card,
-          borderRadius: BorderRadius.circular(d.radiusCard),
-          border: Border.all(
-            color: d.isDark ? d.border : d.authDark.withValues(alpha: 0.08),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: d.authDark.withValues(alpha: 0.04),
-              offset: const Offset(0, 2),
-              blurRadius: 8,
-            ),
-          ],
-        ),
+        decoration: _cardDecoration(d),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              mode == 'check_out'
-                  ? 'Ready for Check-Out Scan'
-                  : 'Ready for Check-In Scan',
+              idleTitle,
               style: d.cardTitle,
             ),
             SizedBox(height: d.xs),
             Text(
-              'Align the student’s permanent 64-character QR code inside the reticle. Verify their identity card after each scan.',
+              idleSubtitle,
               style: d.supporting,
             ),
           ],
@@ -235,12 +420,13 @@ class ScanResultContent extends StatelessWidget {
 
     final rawStatus = (data['status'] ?? 'present').toString();
     final statusUpper = rawStatus.replaceAll('_', ' ').toUpperCase();
-    final isCheckOut = mode == 'check_out' ||
-        (data['check_out_time'] != null &&
-            data['check_out_time'].toString().isNotEmpty &&
-            data['mode'] == 'check_out');
-    final checkInTime = data['check_in_time']?.toString() ?? '';
-    final checkOutTime = data['check_out_time']?.toString() ?? '';
+    final isCheckOut = data['action'] == 'checked_out' ||
+        data['mode'] == 'check_out' ||
+        (mode == 'check_out' && data['action'] != 'checked_in');
+    final successHeadline =
+        isCheckOut ? 'Checked out successfully.' : 'Checked in successfully.';
+    final checkInTime = _formatTimestamp(data['check_in_time']);
+    final checkOutTime = _formatTimestamp(data['check_out_time']);
     final primaryTimestamp = isCheckOut
         ? (checkOutTime.isNotEmpty
             ? checkOutTime
@@ -252,26 +438,13 @@ class ScanResultContent extends StatelessWidget {
       container: true,
       liveRegion: true,
       label:
-          'Scan verified for $fullName, ID $studentIdNumber, status $statusUpper',
+          '$successHeadline $fullName, ID $studentIdNumber, status $statusUpper',
       child: EntranceFader(
         duration: const Duration(milliseconds: 300),
         offset: const Offset(0.0, 8.0),
         child: Container(
           padding: EdgeInsets.all(d.lg),
-          decoration: BoxDecoration(
-            color: d.card,
-            borderRadius: BorderRadius.circular(d.radiusCard),
-            border: Border.all(
-              color: d.isDark ? d.border : d.authDark.withValues(alpha: 0.08),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: d.authDark.withValues(alpha: 0.04),
-                offset: const Offset(0, 2),
-                blurRadius: 8,
-              ),
-            ],
-          ),
+          decoration: _cardDecoration(d),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -281,6 +454,13 @@ class ScanResultContent extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const AnimatedCheckmark(size: 64),
+                    SizedBox(height: d.sm),
+                    Text(
+                      successHeadline,
+                      style: d.cardTitle.copyWith(color: d.success),
+                      textAlign: TextAlign.center,
+                      softWrap: true,
+                    ),
                     SizedBox(height: d.md),
                     CircleAvatar(
                       radius: 40,
@@ -348,7 +528,7 @@ class ScanResultContent extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$timeLabel: ${primaryTimestamp.replaceAll('T', ' ').split('.').first}',
+                      '$timeLabel: $primaryTimestamp',
                       style: d.supporting.copyWith(
                         color: d.foreground,
                         fontWeight: FontWeight.w600,
@@ -357,7 +537,7 @@ class ScanResultContent extends StatelessWidget {
                     if (isCheckOut && checkInTime.isNotEmpty) ...[
                       SizedBox(height: d.xs),
                       Text(
-                        'Check-In Time: ${checkInTime.replaceAll('T', ' ').split('.').first}',
+                        'Check-In Time: $checkInTime',
                         style: d.supporting,
                       ),
                     ],

@@ -22,12 +22,13 @@ class StatusBadge extends StatelessWidget {
       'registered' ||
       'present' ||
       'active' ||
-      'approved' =>
+      'approved' ||
+      'checked_in' =>
         LucideIcons.circleCheck,
       'ongoing' => LucideIcons.radio,
-      'completed' || 'ended' => LucideIcons.checkCheck,
+      'completed' || 'ended' || 'checked_out' => LucideIcons.checkCheck,
       'walk_in' || 'walk-in' => LucideIcons.footprints,
-      'late' => LucideIcons.clock,
+      'late' || 'auto_checked_out' => LucideIcons.clock,
       'pending_approval' || 'pending' => LucideIcons.hourglass,
       'waiting_list' || 'waiting' => LucideIcons.listOrdered,
       'excused' => LucideIcons.fileCheck,
@@ -36,7 +37,9 @@ class StatusBadge extends StatelessWidget {
       'rejected' ||
       'revoked' ||
       'inactive' ||
-      'suspended' =>
+      'suspended' ||
+      'never_checked_in' ||
+      'not_checked_in' =>
         LucideIcons.circleX,
       'draft' => LucideIcons.filePenLine,
       _ => LucideIcons.info,

@@ -13,6 +13,7 @@ import '../../core/widgets/empty_state_view.dart';
 import '../../core/widgets/error_state_view.dart';
 import '../../core/widgets/stat_metric_card.dart';
 import '../../core/widgets/status_badge.dart';
+import '../../models/event_model.dart';
 
 class LiveAttendanceScreen extends StatefulWidget {
   final int eventId;
@@ -20,6 +21,7 @@ class LiveAttendanceScreen extends StatefulWidget {
   final bool canCorrect;
   final List<Map<String, dynamic>>? initialAttendances;
   final List<Map<String, dynamic>>? initialRegistrations;
+  final List<Map<String, dynamic>>? initialNeverCheckedIn;
   final Map<String, int>? initialStats;
 
   const LiveAttendanceScreen({
@@ -29,6 +31,7 @@ class LiveAttendanceScreen extends StatefulWidget {
     this.canCorrect = true,
     this.initialAttendances,
     this.initialRegistrations,
+    this.initialNeverCheckedIn,
     this.initialStats,
   });
 
@@ -44,16 +47,22 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
   String? _errorMessage;
   String _selectedStatus = 'all';
   List<Map<String, dynamic>> _attendances = [];
+  List<Map<String, dynamic>> _neverCheckedIn = [];
   Map<String, int> _summary = {
     'total_checked_in': 0,
     'present': 0,
     'late': 0,
     'walk_in': 0,
     'excused': 0,
+    'checked_out': 0,
+    'auto_checked_out': 0,
+    'never_checked_in_count': 0,
   };
 
   bool get _hasFixtures =>
-      widget.initialAttendances != null || widget.initialStats != null;
+      widget.initialAttendances != null ||
+      widget.initialStats != null ||
+      widget.initialNeverCheckedIn != null;
 
   @override
   void initState() {
@@ -63,7 +72,14 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
       _attendances = List<Map<String, dynamic>>.from(
         widget.initialAttendances ?? const [],
       );
-      _summary = _computeSummary(_attendances, widget.initialStats);
+      _neverCheckedIn = List<Map<String, dynamic>>.from(
+        widget.initialNeverCheckedIn ?? const [],
+      );
+      _summary = _computeSummary(
+        _attendances,
+        _neverCheckedIn,
+        widget.initialStats,
+      );
     } else {
       _fetchAttendance();
     }
@@ -76,10 +92,28 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
     super.dispose();
   }
 
+  static bool _isAutoCheckedOut(Map<String, dynamic> record) {
+    final checkoutSource = record['checkout_source']?.toString().toLowerCase();
+    return record['auto_checked_out'] == true ||
+        record['auto_checked_out'] == 1 ||
+        checkoutSource == 'auto' ||
+        checkoutSource == 'automatic';
+  }
+
+  static bool _hasCheckOut(Map<String, dynamic> record) {
+    final raw = record['check_out_time']?.toString() ?? '';
+    return raw.trim().isNotEmpty;
+  }
+
+  static String _formatTimestamp(String raw) => EventModel.formatTimestamp(raw);
+
   static Map<String, int> _computeSummary(
-    List<Map<String, dynamic>> records, [
+    List<Map<String, dynamic>> records,
+    List<Map<String, dynamic>> neverCheckedIn, [
     Map<String, int>? overrideStats,
   ]) {
+    final checkedOutCount = records.where(_hasCheckOut).length;
+    final autoCheckedOutCount = records.where(_isAutoCheckedOut).length;
     if (overrideStats != null) {
       return {
         'total_checked_in': overrideStats['total_checked_in'] ?? records.length,
@@ -87,6 +121,11 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
         'late': overrideStats['late'] ?? 0,
         'walk_in': overrideStats['walk_in'] ?? 0,
         'excused': overrideStats['excused'] ?? 0,
+        'checked_out': overrideStats['checked_out'] ?? checkedOutCount,
+        'auto_checked_out':
+            overrideStats['auto_checked_out'] ?? autoCheckedOutCount,
+        'never_checked_in_count':
+            overrideStats['never_checked_in_count'] ?? neverCheckedIn.length,
       };
     }
     return {
@@ -98,7 +137,18 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
           records.where((r) => r['status']?.toString() == 'walk_in').length,
       'excused':
           records.where((r) => r['status']?.toString() == 'excused').length,
+      'checked_out': checkedOutCount,
+      'auto_checked_out': autoCheckedOutCount,
+      'never_checked_in_count': neverCheckedIn.length,
     };
+  }
+
+  static List<Map<String, dynamic>> _parseMapList(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 
   Future<void> _fetchAttendance() async {
@@ -107,79 +157,159 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
       _errorMessage = null;
     });
 
-    final queryParams = <String, String>{};
-    if (_selectedStatus != 'all') {
-      queryParams['status'] = _selectedStatus;
+    final baseParams = <String, String>{'per_page': '100'};
+    if (_selectedStatus != 'all' &&
+        _selectedStatus != 'never_checked_in' &&
+        _selectedStatus != 'auto_checked_out') {
+      baseParams['status'] = _selectedStatus;
     }
     final search = _searchController.text.trim();
     if (search.isNotEmpty) {
-      queryParams['search'] = search;
+      baseParams['search'] = search;
     }
 
-    final response = await ApiClient().get(
-      ApiConstants.eventAttendance(widget.eventId),
-      queryParams: queryParams.isEmpty ? null : queryParams,
-    );
+    final List<Map<String, dynamic>> allRecords = [];
+    List<Map<String, dynamic>> neverCheckedIn = [];
+    Map<String, dynamic>? rawSummary;
+    bool firstPageSucceeded = false;
+    String? failureMessage;
+
+    int page = 1;
+    const int maxPages = 50;
+    while (page <= maxPages) {
+      final queryParams = <String, String>{
+        ...baseParams,
+        'page': '$page',
+      };
+      final response = await ApiClient().get(
+        ApiConstants.eventAttendance(widget.eventId),
+        queryParams: queryParams,
+      );
+      if (!mounted) return;
+
+      if (!response.success) {
+        failureMessage =
+            response.message ?? 'Failed to load attendance records.';
+        break;
+      }
+
+      firstPageSucceeded = true;
+      List<Map<String, dynamic>> pageRecords = [];
+      final rawBody = response.rawBody;
+      if (rawBody != null) {
+        if (rawSummary == null && rawBody['summary'] is Map) {
+          rawSummary = Map<String, dynamic>.from(rawBody['summary'] as Map);
+        }
+        if (neverCheckedIn.isEmpty && rawBody['never_checked_in'] is List) {
+          neverCheckedIn = _parseMapList(rawBody['never_checked_in']);
+        }
+      }
+
+      if (response.data is List) {
+        pageRecords = _parseMapList(response.data);
+      } else if (response.data is Map) {
+        final dataMap = Map<String, dynamic>.from(response.data as Map);
+        if (dataMap['items'] is List) {
+          pageRecords = _parseMapList(dataMap['items']);
+        } else if (dataMap['data'] is List) {
+          pageRecords = _parseMapList(dataMap['data']);
+        }
+        if (rawSummary == null && dataMap['summary'] is Map) {
+          rawSummary = Map<String, dynamic>.from(dataMap['summary'] as Map);
+        }
+        if (neverCheckedIn.isEmpty && dataMap['never_checked_in'] is List) {
+          neverCheckedIn = _parseMapList(dataMap['never_checked_in']);
+        }
+      }
+
+      if (neverCheckedIn.isEmpty &&
+          rawSummary != null &&
+          rawSummary['never_checked_in'] is List) {
+        neverCheckedIn = _parseMapList(rawSummary['never_checked_in']);
+      }
+
+      allRecords.addAll(pageRecords);
+
+      final meta = rawBody?['meta'];
+      if (meta is! Map) break;
+      final currentPage = (meta['current_page'] as num?)?.toInt() ?? page;
+      final lastPage = (meta['last_page'] as num?)?.toInt() ?? currentPage;
+      if (currentPage >= lastPage || pageRecords.isEmpty) {
+        break;
+      }
+      page++;
+    }
 
     if (!mounted) return;
 
     setState(() {
       _isLoading = false;
-      if (response.success) {
-        List<Map<String, dynamic>> records = [];
-        Map<String, dynamic>? rawSummary;
-
-        if (response.data is List) {
-          records = (response.data as List)
-              .whereType<Map<String, dynamic>>()
-              .toList();
-        } else if (response.data is Map<String, dynamic>) {
-          final dataMap = response.data as Map<String, dynamic>;
-          if (dataMap['items'] is List) {
-            records = (dataMap['items'] as List)
-                .whereType<Map<String, dynamic>>()
-                .toList();
-          } else if (dataMap['data'] is List) {
-            records = (dataMap['data'] as List)
-                .whereType<Map<String, dynamic>>()
-                .toList();
-          }
-          if (dataMap['summary'] is Map<String, dynamic>) {
-            rawSummary = dataMap['summary'] as Map<String, dynamic>;
-          }
-        }
-
-        _attendances = records;
+      if (firstPageSucceeded) {
+        _attendances = allRecords;
+        _neverCheckedIn = neverCheckedIn;
 
         if (rawSummary != null) {
+          final computed = _computeSummary(allRecords, neverCheckedIn);
           _summary = {
             'total_checked_in':
                 (rawSummary['total_checked_in'] as num?)?.toInt() ??
-                    records.length,
+                    computed['total_checked_in']!,
             'present': (rawSummary['present'] as num?)?.toInt() ?? 0,
             'late': (rawSummary['late'] as num?)?.toInt() ?? 0,
             'walk_in': (rawSummary['walk_in'] as num?)?.toInt() ?? 0,
             'excused': (rawSummary['excused'] as num?)?.toInt() ?? 0,
+            'checked_out': (rawSummary['checked_out'] as num?)?.toInt() ??
+                computed['checked_out']!,
+            'auto_checked_out':
+                (rawSummary['auto_checked_out'] as num?)?.toInt() ??
+                    computed['auto_checked_out']!,
+            'never_checked_in_count':
+                (rawSummary['never_checked_in_count'] as num?)?.toInt() ??
+                    neverCheckedIn.length,
           };
         } else if (_selectedStatus == 'all' && search.isEmpty) {
-          _summary = _computeSummary(records);
+          _summary = _computeSummary(allRecords, neverCheckedIn);
         }
-      } else if (_attendances.isEmpty) {
+      } else if (_attendances.isEmpty && _neverCheckedIn.isEmpty) {
         _errorMessage =
-            response.message ?? 'Failed to load attendance records.';
+            failureMessage ?? 'Failed to load attendance records.';
       }
     });
   }
 
   List<Map<String, dynamic>> get _filteredAttendances {
+    if (_selectedStatus == 'never_checked_in') return const [];
     final query = _searchController.text.trim().toLowerCase();
     return _attendances.where((record) {
       final status = record['status']?.toString().toLowerCase() ?? 'present';
-      final matchesStatus =
-          _selectedStatus == 'all' || status == _selectedStatus;
+      final matchesStatus = switch (_selectedStatus) {
+        'all' => true,
+        'auto_checked_out' => _isAutoCheckedOut(record),
+        _ => status == _selectedStatus,
+      };
       if (!matchesStatus) return false;
       if (query.isEmpty) return true;
       final student = (record['student'] as Map<String, dynamic>?) ?? {};
+      final fullName = _resolveStudentName(student).toLowerCase();
+      final studentId =
+          student['student_id_number']?.toString().toLowerCase() ?? '';
+      final course = student['course']?.toString().toLowerCase() ?? '';
+      return fullName.contains(query) ||
+          studentId.contains(query) ||
+          course.contains(query);
+    }).toList();
+  }
+
+  List<Map<String, dynamic>> get _filteredNeverCheckedIn {
+    if (_selectedStatus != 'all' && _selectedStatus != 'never_checked_in') {
+      return const [];
+    }
+    final query = _searchController.text.trim().toLowerCase();
+    return _neverCheckedIn.where((entry) {
+      if (query.isEmpty) return true;
+      final student = entry['student'] is Map
+          ? Map<String, dynamic>.from(entry['student'] as Map)
+          : entry;
       final fullName = _resolveStudentName(student).toLowerCase();
       final studentId =
           student['student_id_number']?.toString().toLowerCase() ?? '';
@@ -310,6 +440,9 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
   Widget build(BuildContext context) {
     final d = context.design;
     final visibleAttendances = _filteredAttendances;
+    final visibleNeverCheckedIn = _filteredNeverCheckedIn;
+    final hasAnyVisible =
+        visibleAttendances.isNotEmpty || visibleNeverCheckedIn.isNotEmpty;
 
     return AppPageScaffold(
       title: 'Attendance — ${widget.eventTitle}',
@@ -414,32 +547,72 @@ class _LiveAttendanceScreenState extends State<LiveAttendanceScreen> {
                 },
               ),
               SizedBox(height: d.md),
-              if (_isLoading && _attendances.isEmpty)
+              if (_isLoading && _attendances.isEmpty && _neverCheckedIn.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 48),
                   child: Center(child: AppSpinner()),
                 )
-              else if (_errorMessage != null && _attendances.isEmpty)
+              else if (_errorMessage != null &&
+                  _attendances.isEmpty &&
+                  _neverCheckedIn.isEmpty)
                 ErrorStateView(
                   message: _errorMessage!,
                   onRetry: _fetchAttendance,
                 )
-              else if (visibleAttendances.isEmpty)
+              else if (!hasAnyVisible)
                 EmptyStateView(
                   icon: LucideIcons.clipboardList,
-                  title: 'No attendance records found.',
-                  message:
-                      'Checked-in students and attendance records will appear here.',
+                  title: _selectedStatus == 'never_checked_in'
+                      ? 'No absent registered students.'
+                      : 'No attendance records found.',
+                  message: _selectedStatus == 'never_checked_in'
+                      ? 'All registered students have checked in.'
+                      : 'Checked-in students and attendance records will appear here.',
                   actionLabel: 'Refresh',
                   onAction: _fetchAttendance,
                 )
-              else
-                for (final record in visibleAttendances)
-                  _AttendanceRecordCard(
-                    record: record,
-                    canCorrect: widget.canCorrect,
-                    onCorrect: () => _openCorrectDialog(record),
+              else ...[
+                if (visibleAttendances.isNotEmpty) ...[
+                  if (visibleNeverCheckedIn.isNotEmpty)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: d.sm),
+                      child: Text(
+                        'Checked-In Attendees (${visibleAttendances.length})',
+                        style: d.sectionTitle,
+                      ),
+                    ),
+                  for (final record in visibleAttendances)
+                    _AttendanceRecordCard(
+                      record: record,
+                      canCorrect: widget.canCorrect,
+                      onCorrect: () => _openCorrectDialog(record),
+                    ),
+                ],
+                if (visibleNeverCheckedIn.isNotEmpty) ...[
+                  if (visibleAttendances.isNotEmpty) SizedBox(height: d.md),
+                  Padding(
+                    padding: EdgeInsets.only(bottom: d.sm),
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.userX,
+                          size: 18,
+                          color: d.destructive,
+                        ),
+                        SizedBox(width: d.sm),
+                        Expanded(
+                          child: Text(
+                            'Never Checked In (${visibleNeverCheckedIn.length})',
+                            style: d.sectionTitle,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  for (final entry in visibleNeverCheckedIn)
+                    _NeverCheckedInStudentCard(entry: entry),
+                ],
+              ],
             ],
           ),
         ),
@@ -490,6 +663,24 @@ class _AttendanceSummaryMetricsGrid extends StatelessWidget {
           icon: LucideIcons.fileCheck,
           color: d.excused,
         ),
+        StatMetricCard(
+          label: 'Checked Out',
+          value: '${summary['checked_out'] ?? 0}',
+          icon: LucideIcons.checkCheck,
+          color: d.primary,
+        ),
+        StatMetricCard(
+          label: 'Auto Check-Out',
+          value: '${summary['auto_checked_out'] ?? 0}',
+          icon: LucideIcons.clock,
+          color: d.warning,
+        ),
+        StatMetricCard(
+          label: 'Never Checked In',
+          value: '${summary['never_checked_in_count'] ?? 0}',
+          icon: LucideIcons.userX,
+          color: d.destructive,
+        ),
       ],
     );
   }
@@ -511,6 +702,8 @@ class _AttendanceStatusFilterBar extends StatelessWidget {
     (value: 'walk_in', label: 'Walk-In'),
     (value: 'excused', label: 'Excused'),
     (value: 'absent', label: 'Absent'),
+    (value: 'auto_checked_out', label: 'Auto Check-Out'),
+    (value: 'never_checked_in', label: 'Never Checked In'),
   ];
 
   @override
@@ -559,7 +752,7 @@ class _AttendanceStatusFilterBar extends StatelessWidget {
                       ? FontWeight.w600
                       : FontWeight.normal,
                   color: selectedStatus == filter.value
-                      ? Colors.white
+                      ? (d.isDark ? Colors.black : Colors.white)
                       : d.foreground,
                 ),
               ),
@@ -591,8 +784,14 @@ class _AttendanceRecordCard extends StatelessWidget {
         student['student_id_number']?.toString() ?? 'N/A';
     final course = student['course']?.toString() ?? '';
     final status = record['status']?.toString() ?? 'present';
-    final checkInTime = record['check_in_time']?.toString() ?? '';
-    final checkOutTime = record['check_out_time']?.toString() ?? '';
+    final checkInRaw = record['check_in_time']?.toString() ?? '';
+    final checkOutRaw = record['check_out_time']?.toString() ?? '';
+    final checkInFormatted =
+        _LiveAttendanceScreenState._formatTimestamp(checkInRaw);
+    final checkOutFormatted =
+        _LiveAttendanceScreenState._formatTimestamp(checkOutRaw);
+    final hasCheckOut = checkOutFormatted.isNotEmpty;
+    final autoCheckedOut = _LiveAttendanceScreenState._isAutoCheckedOut(record);
 
     return Container(
       margin: EdgeInsets.only(bottom: d.gap),
@@ -625,7 +824,18 @@ class _AttendanceRecordCard extends StatelessWidget {
                 style: d.cardTitle,
                 softWrap: true,
               ),
-              StatusBadge(status: status),
+              Wrap(
+                spacing: d.xs,
+                runSpacing: d.xs,
+                children: [
+                  StatusBadge(status: status),
+                  if (hasCheckOut && autoCheckedOut)
+                    const StatusBadge(
+                      status: 'auto_checked_out',
+                      label: 'Auto Check-Out',
+                    ),
+                ],
+              ),
             ],
           ),
           SizedBox(height: d.xs),
@@ -636,20 +846,53 @@ class _AttendanceRecordCard extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           ),
-          if (checkInTime.isNotEmpty) ...[
+          if (checkInFormatted.isNotEmpty) ...[
             const SizedBox(height: 2),
             Text(
-              'Check-In: ${checkInTime.replaceAll('T', ' ').split('.').first}',
+              'Check-In: $checkInFormatted',
               style: d.supporting,
             ),
           ],
-          if (checkOutTime.isNotEmpty) ...[
-            const SizedBox(height: 2),
+          const SizedBox(height: 2),
+          if (!hasCheckOut)
             Text(
-              'Check-Out: ${checkOutTime.replaceAll('T', ' ').split('.').first}',
+              'Check-Out: Not checked out',
               style: d.supporting,
+            )
+          else if (autoCheckedOut)
+            Text(
+              'Check-Out: $checkOutFormatted',
+              style: d.supporting,
+            )
+          else
+            Wrap(
+              spacing: d.sm,
+              runSpacing: d.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Check-Out: $checkOutFormatted',
+                  style: d.supporting,
+                ),
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: d.sm,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: d.selection,
+                    borderRadius: BorderRadius.circular(AppRadius.full),
+                    border: Border.all(
+                      color: d.primary.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  child: Text(
+                    'Checked Out (Manual)',
+                    style: d.badge.copyWith(color: d.primary),
+                  ),
+                ),
+              ],
             ),
-          ],
           if (canCorrect) ...[
             SizedBox(height: d.gap),
             Align(
@@ -662,6 +905,83 @@ class _AttendanceRecordCard extends StatelessWidget {
                 label: 'Correct Attendance Status',
                 onPressed: onCorrect,
               ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _NeverCheckedInStudentCard extends StatelessWidget {
+  final Map<String, dynamic> entry;
+
+  const _NeverCheckedInStudentCard({required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final d = context.design;
+    final student = entry['student'] is Map
+        ? Map<String, dynamic>.from(entry['student'] as Map)
+        : entry;
+    final fullName = _LiveAttendanceScreenState._resolveStudentName(student);
+    final studentIdNumber =
+        student['student_id_number']?.toString() ?? 'N/A';
+    final course = student['course']?.toString() ?? '';
+    final registeredRaw = entry['registered_at']?.toString() ?? '';
+    final registeredFormatted =
+        _LiveAttendanceScreenState._formatTimestamp(registeredRaw);
+
+    return Container(
+      margin: EdgeInsets.only(bottom: d.gap),
+      padding: EdgeInsets.all(d.md),
+      decoration: BoxDecoration(
+        color: d.card,
+        borderRadius: BorderRadius.circular(d.radiusCard),
+        border: Border.all(
+          color: d.destructive.withValues(alpha: 0.25),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: d.authDark.withValues(alpha: 0.04),
+            offset: const Offset(0, 2),
+            blurRadius: 8,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: d.sm,
+            runSpacing: d.xs,
+            children: [
+              Text(
+                fullName,
+                style: d.cardTitle,
+                softWrap: true,
+              ),
+              const StatusBadge(
+                status: 'never_checked_in',
+                label: 'Never Checked In',
+              ),
+            ],
+          ),
+          SizedBox(height: d.xs),
+          Text(
+            'ID: $studentIdNumber${course.isNotEmpty ? ' • $course' : ''}',
+            style: d.supporting.copyWith(
+              color: d.foreground,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          if (registeredFormatted.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Registered: $registeredFormatted',
+              style: d.supporting,
             ),
           ],
         ],

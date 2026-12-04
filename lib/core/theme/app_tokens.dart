@@ -391,11 +391,16 @@ class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
         'registered' ||
         'present' ||
         'active' ||
-        'approved' =>
+        'approved' ||
+        'checked_in' =>
           success,
         'ongoing' || 'walk_in' || 'walk-in' => information,
-        'completed' || 'ended' => primary,
-        'late' || 'pending_approval' || 'pending' => warning,
+        'completed' || 'ended' || 'checked_out' => primary,
+        'late' ||
+        'pending_approval' ||
+        'pending' ||
+        'auto_checked_out' =>
+          warning,
         'waiting_list' || 'waiting' => waiting,
         'excused' => excused,
         'cancelled' ||
@@ -403,7 +408,9 @@ class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
         'rejected' ||
         'revoked' ||
         'inactive' ||
-        'suspended' =>
+        'suspended' ||
+        'never_checked_in' ||
+        'not_checked_in' =>
           destructive,
         _ => mutedForeground,
       };
@@ -414,11 +421,16 @@ class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
         'registered' ||
         'present' ||
         'active' ||
-        'approved' =>
+        'approved' ||
+        'checked_in' =>
           successBackground,
         'ongoing' || 'walk_in' || 'walk-in' => informationBackground,
-        'completed' || 'ended' => selection,
-        'late' || 'pending_approval' || 'pending' => warningBackground,
+        'completed' || 'ended' || 'checked_out' => selection,
+        'late' ||
+        'pending_approval' ||
+        'pending' ||
+        'auto_checked_out' =>
+          warningBackground,
         'waiting_list' || 'waiting' => waitingBackground,
         'excused' => excusedBackground,
         'cancelled' ||
@@ -426,7 +438,9 @@ class AppDesignTokens extends ThemeExtension<AppDesignTokens> {
         'rejected' ||
         'revoked' ||
         'inactive' ||
-        'suspended' =>
+        'suspended' ||
+        'never_checked_in' ||
+        'not_checked_in' =>
           dangerBackground,
         _ => muted,
       };

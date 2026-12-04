@@ -112,6 +112,55 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String? _errorMessage;
   dynamic _reportPayload;
 
+  static List<Map<String, dynamic>> _extractRecordsList(
+      Map<String, dynamic> map) {
+    const candidateKeys = [
+      'records',
+      'items',
+      'attendances',
+      'events',
+      'organizers',
+      'absentees',
+      'registrations',
+      'data',
+    ];
+    for (final key in candidateKeys) {
+      final value = map[key];
+      if (value is List) {
+        return value.whereType<Map<String, dynamic>>().toList();
+      }
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  static Map<String, dynamic> _extractSummaryMap(Map<String, dynamic> map) {
+    if (map['summary'] is Map) {
+      return Map<String, dynamic>.from(map['summary'] as Map);
+    }
+    if (map['data'] is Map) {
+      return {
+        for (final entry in (map['data'] as Map).entries)
+          if (entry.value is! List && entry.value is! Map)
+            entry.key.toString(): entry.value,
+        for (final entry in map.entries)
+          if (entry.key != 'success' &&
+              entry.key != 'message' &&
+              entry.key != 'data' &&
+              entry.value is! List &&
+              entry.value is! Map)
+            entry.key: entry.value,
+      };
+    }
+    return {
+      for (final entry in map.entries)
+        if (entry.key != 'success' &&
+            entry.key != 'message' &&
+            entry.value is! List &&
+            entry.value is! Map)
+          entry.key: entry.value,
+    };
+  }
+
   bool get _hasAvailableReportData {
     if (_reportPayload == null) return false;
     if (_reportPayload is List) {
@@ -119,28 +168,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
     if (_reportPayload is Map<String, dynamic>) {
       final map = _reportPayload as Map<String, dynamic>;
-      final rawList = map['records'] ??
-          map['items'] ??
-          map['data'] ??
-          map['attendances'] ??
-          map['events'] ??
-          map['organizers'] ??
-          map['absentees'] ??
-          map['registrations'];
-      if (rawList is List && rawList.isNotEmpty) return true;
-      final summary = map['summary'];
-      if (summary is Map && summary.isNotEmpty) {
-        final total = summary['total_records'] ??
-            summary['total_attendances'] ??
-            summary['total_registrations'] ??
-            summary['total_events'] ??
-            summary['total_students'];
+      final recordsList = _extractRecordsList(map);
+      if (recordsList.isNotEmpty) return true;
+      final summaryMap = _extractSummaryMap(map);
+      if (summaryMap.isNotEmpty) {
+        final total = summaryMap['total_records'] ??
+            summaryMap['total_attendances'] ??
+            summaryMap['total_registrations'] ??
+            summaryMap['total_events'] ??
+            summaryMap['total_students'];
         if (total is num && total == 0) return false;
         return true;
       }
-      final primitiveEntries =
-          map.entries.where((e) => e.value is! List && e.value is! Map);
-      return primitiveEntries.isNotEmpty;
+      return false;
     }
     return false;
   }
@@ -315,7 +355,19 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (!mounted) return;
 
     if (response.success) {
-      final payload = response.data ?? response.rawBody?['summary'] ?? response.rawBody;
+      dynamic payload;
+      final rawBody = response.rawBody;
+      if (rawBody != null) {
+        final normalized = Map<String, dynamic>.from(rawBody);
+        normalized.remove('success');
+        normalized.remove('message');
+        if (!normalized.containsKey('data') && response.data != null) {
+          normalized['data'] = response.data;
+        }
+        payload = normalized;
+      } else {
+        payload = response.data;
+      }
       setState(() {
         _isLoadingReport = false;
         _reportPayload = payload ?? <String, dynamic>{};
@@ -829,24 +881,8 @@ class _ReportPayloadViewer extends StatelessWidget {
 
     if (payload is Map<String, dynamic>) {
       final map = payload as Map<String, dynamic>;
-      final Map<String, dynamic> summaryMap;
-      if (map['summary'] is Map<String, dynamic>) {
-        summaryMap = map['summary'] as Map<String, dynamic>;
-      } else {
-        summaryMap = {
-          for (final entry in map.entries)
-            if (entry.value is! List && entry.value is! Map)
-              entry.key: entry.value,
-        };
-      }
-
-      final rawList = map['records'] ??
-          map['items'] ??
-          map['data'] ??
-          map['attendances'];
-      final recordsList = rawList is List
-          ? rawList.whereType<Map<String, dynamic>>().toList()
-          : const <Map<String, dynamic>>[];
+      final summaryMap = _ReportsScreenState._extractSummaryMap(map);
+      final recordsList = _ReportsScreenState._extractRecordsList(map);
 
       if (summaryMap.isEmpty && recordsList.isEmpty) {
         return const EmptyStateView(
@@ -1016,22 +1052,55 @@ class _ReportRowItemCard extends StatelessWidget {
 
     final student = (item['student'] as Map<String, dynamic>?) ?? {};
     final event = (item['event'] as Map<String, dynamic>?) ?? {};
+    final isParticipationEvent = reportType == 'participation_summary' ||
+        (student.isEmpty &&
+            (item.containsKey('registered_count') ||
+                item.containsKey('attended_count')));
+    final isAbsenteeReport = reportType == 'absentee';
     final status = item['status']?.toString() ?? 'present';
+    final checkInRaw = item['check_in_time']?.toString();
+    final hasCheckIn = checkInRaw != null && checkInRaw.trim().isNotEmpty;
+    final checkOutRaw = item['check_out_time']?.toString();
+    final hasCheckOut = checkOutRaw != null && checkOutRaw.trim().isNotEmpty;
+    final checkoutSource = item['checkout_source']?.toString().toLowerCase();
+    final autoCheckedOut = item['auto_checked_out'] == true ||
+        item['auto_checked_out'] == 1 ||
+        checkoutSource == 'auto' ||
+        checkoutSource == 'automatic';
 
     final primaryTitle = student['full_name']?.toString() ??
         event['title']?.toString() ??
         item['title']?.toString() ??
         'Record #${item['id'] ?? ''}';
 
-    final secondarySubtitle = [
-      if (student['student_id_number'] != null)
-        'ID: ${student['student_id_number']}',
-      if (student['course'] != null) student['course'].toString(),
-      if (event['event_date'] != null)
-        EventModel.formatEventDate(event['event_date'].toString()),
-      if (item['check_in_time'] != null)
-        'Check-In: ${item['check_in_time'].toString().replaceAll('T', ' ').split('.').first}',
-    ].join(' • ');
+    final eventDateValue = event['event_date'] ?? item['event_date'];
+    final venueValue = event['venue'] ?? item['venue'];
+    final secondarySubtitle = isParticipationEvent
+        ? [
+            if (eventDateValue != null)
+              EventModel.formatEventDate(eventDateValue.toString()),
+            if (venueValue != null && venueValue.toString().trim().isNotEmpty)
+              venueValue.toString(),
+            if (item['registered_count'] != null)
+              'Registered: ${item['registered_count']}',
+            if (item['attended_count'] != null)
+              'Attended: ${item['attended_count']}',
+          ].join(' • ')
+        : [
+            if (student['student_id_number'] != null)
+              'ID: ${student['student_id_number']}',
+            if (student['course'] != null) student['course'].toString(),
+            if (event['event_date'] != null)
+              EventModel.formatEventDate(event['event_date'].toString()),
+            if (hasCheckIn)
+              'Check-In: ${EventModel.formatTimestamp(checkInRaw)}',
+            if (hasCheckOut)
+              'Check-Out: ${EventModel.formatTimestamp(checkOutRaw)}${autoCheckedOut ? ' (Auto Check-Out)' : ''}',
+          ].join(' • ');
+
+    final Widget primaryBadge = isAbsenteeReport
+        ? const StatusBadge(status: 'absent', label: 'ABSENT')
+        : StatusBadge(status: status);
 
     return Container(
       margin: EdgeInsets.only(bottom: d.sm),
@@ -1072,7 +1141,18 @@ class _ReportRowItemCard extends StatelessWidget {
               children: [
                 details,
                 SizedBox(height: d.sm),
-                StatusBadge(status: status),
+                Wrap(
+                  spacing: d.xs,
+                  runSpacing: d.xs,
+                  children: [
+                    primaryBadge,
+                    if (hasCheckOut && autoCheckedOut)
+                      const StatusBadge(
+                        status: 'auto_checked_out',
+                        label: 'AUTO CHECK-OUT',
+                      ),
+                  ],
+                ),
               ],
             );
           }
@@ -1083,7 +1163,20 @@ class _ReportRowItemCard extends StatelessWidget {
             children: [
               Expanded(child: details),
               SizedBox(width: d.sm),
-              StatusBadge(status: status),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  primaryBadge,
+                  if (hasCheckOut && autoCheckedOut) ...[
+                    SizedBox(height: d.xs),
+                    const StatusBadge(
+                      status: 'auto_checked_out',
+                      label: 'AUTO CHECK-OUT',
+                    ),
+                  ],
+                ],
+              ),
             ],
           );
         },

@@ -194,13 +194,15 @@ class _OrganizerDashboardScreenState extends State<OrganizerDashboardScreen> {
     );
   }
 
-  void _openScanner(EventModel event) {
-    Navigator.push(
+  Future<void> _openScanner(EventModel event) async {
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => QrScannerScreen(event: event),
       ),
     );
+    if (!mounted || _hasFixtures) return;
+    _fetchDashboardData();
   }
 
   Future<void> _logout() async {

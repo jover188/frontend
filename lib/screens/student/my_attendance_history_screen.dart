@@ -85,20 +85,57 @@ class _MyAttendanceHistoryScreenState extends State<MyAttendanceHistoryScreen> {
       _errorMessage = null;
     });
 
-    final response =
-        await ApiClient().get(ApiConstants.studentAttendanceHistory);
+    final List<Map<String, dynamic>> allRecords = [];
+    bool firstPageSucceeded = false;
+    String? failureMessage;
+
+    int page = 1;
+    const int maxPages = 50;
+    while (page <= maxPages) {
+      final response = await ApiClient().get(
+        ApiConstants.studentAttendanceHistory,
+        queryParams: {'per_page': '100', 'page': '$page'},
+      );
+      if (!mounted) return;
+
+      if (!response.success) {
+        failureMessage =
+            response.message ?? 'Failed to load your attendance history.';
+        break;
+      }
+
+      final rawList = response.data is List
+          ? response.data as List
+          : (response.rawBody?['data'] is List
+              ? response.rawBody!['data'] as List
+              : null);
+      if (rawList == null) break;
+
+      firstPageSucceeded = true;
+      final pageRecords = rawList
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      allRecords.addAll(pageRecords);
+
+      final meta = response.rawBody?['meta'];
+      if (meta is! Map) break;
+      final currentPage = (meta['current_page'] as num?)?.toInt() ?? page;
+      final lastPage = (meta['last_page'] as num?)?.toInt() ?? currentPage;
+      if (currentPage >= lastPage || pageRecords.isEmpty) {
+        break;
+      }
+      page++;
+    }
 
     if (!mounted) return;
 
     setState(() {
       _isLoading = false;
-      if (response.success && response.data is List) {
-        _records = (response.data as List)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-      } else if (!response.success) {
-        _errorMessage =
-            response.message ?? 'Failed to load your attendance history.';
+      if (firstPageSucceeded) {
+        _records = allRecords;
+      } else if (failureMessage != null) {
+        _errorMessage = failureMessage;
       }
     });
   }
@@ -235,13 +272,28 @@ class _AttendanceHistoryCard extends StatelessWidget {
     this.onTap,
   });
 
+  static String _formatTimestamp(String? raw, {required String emptyFallback}) =>
+      EventModel.formatTimestamp(raw, emptyFallback: emptyFallback);
+
   @override
   Widget build(BuildContext context) {
     final d = context.design;
     final status = record['status']?.toString() ?? 'present';
-    final checkInTime = record['check_in_time']?.toString() ?? 'N/A';
-    final checkOutTime = record['check_out_time']?.toString();
-    final hasCheckOut = checkOutTime != null && checkOutTime.trim().isNotEmpty;
+    final checkInTime = _formatTimestamp(
+      record['check_in_time']?.toString(),
+      emptyFallback: 'N/A',
+    );
+    final checkOutRaw = record['check_out_time']?.toString();
+    final hasCheckOut = checkOutRaw != null && checkOutRaw.trim().isNotEmpty;
+    final formattedCheckOut = _formatTimestamp(
+      checkOutRaw,
+      emptyFallback: 'Not checked out',
+    );
+    final checkoutSource = record['checkout_source']?.toString().toLowerCase();
+    final autoCheckedOut = record['auto_checked_out'] == true ||
+        record['auto_checked_out'] == 1 ||
+        checkoutSource == 'auto' ||
+        checkoutSource == 'automatic';
     final event = (record['event'] as Map<String, dynamic>?) ?? {};
     final title = event['title']?.toString() ?? 'Campus Event';
     final venue = event['venue']?.toString() ?? 'Campus Venue';
@@ -329,16 +381,91 @@ class _AttendanceHistoryCard extends StatelessWidget {
                   Text('Check-Out', style: d.supporting),
                   const SizedBox(height: 2),
                   Text(
-                    hasCheckOut ? checkOutTime : 'Not checked out',
+                    formattedCheckOut,
                     style: d.body.copyWith(
                       fontWeight: FontWeight.w600,
                       color: hasCheckOut ? d.foreground : d.mutedForeground,
                     ),
                   ),
+                  if (hasCheckOut && autoCheckedOut) ...[
+                    SizedBox(height: d.xs),
+                    const StatusBadge(
+                      status: 'auto_checked_out',
+                      label: 'AUTO CHECK-OUT',
+                    ),
+                  ] else if (hasCheckOut && !autoCheckedOut) ...[
+                    SizedBox(height: d.xs),
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: d.sm,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: d.selection,
+                        borderRadius: BorderRadius.circular(AppRadius.full),
+                        border: Border.all(
+                          color: d.primary.withValues(alpha: 0.2),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.checkCheck,
+                            size: 12,
+                            color: d.primary,
+                          ),
+                          SizedBox(width: d.xs),
+                          Text(
+                            'Manual Check-Out',
+                            style: d.badge.copyWith(color: d.primary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
           ),
+          if (hasCheckOut && autoCheckedOut) ...[
+            SizedBox(height: d.sm),
+            Container(
+              width: double.infinity,
+              padding: EdgeInsets.symmetric(
+                horizontal: d.sm + 2,
+                vertical: d.xs + 2,
+              ),
+              decoration: BoxDecoration(
+                color: d.warningBackground,
+                borderRadius: BorderRadius.circular(d.radiusControl),
+                border: Border.all(
+                  color: d.warning.withValues(alpha: 0.32),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    LucideIcons.clock,
+                    size: 15,
+                    color: d.warning,
+                  ),
+                  SizedBox(width: d.xs + 2),
+                  Expanded(
+                    child: Text(
+                      'Your attendance was automatically checked out because the event ended.',
+                      style: d.supporting.copyWith(
+                        color: d.foreground,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      softWrap: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

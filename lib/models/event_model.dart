@@ -244,7 +244,8 @@ class EventModel {
   bool get isEnded => hasEnded();
 
   /// Parses either a naive local timestamp (`YYYY-MM-DD HH:MM:SS`) or an
-  /// offset-aware ISO-8601 timestamp (`...Z`, `...+08:00`) into local [DateTime].
+  /// offset-aware ISO-8601 timestamp (`...Z`, `...+08:00`) into an `Asia/Manila`
+  /// wall-clock [DateTime].
   static DateTime? parseTimestamp(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
@@ -254,7 +255,47 @@ class EventModel {
         : trimmed;
     final parsed = DateTime.tryParse(normalized);
     if (parsed == null) return null;
-    return parsed.isUtc ? parsed.toLocal() : parsed;
+    if (_offsetPattern.hasMatch(trimmed)) {
+      final manila = parsed.toUtc().add(const Duration(hours: 8));
+      return DateTime(
+        manila.year,
+        manila.month,
+        manila.day,
+        manila.hour,
+        manila.minute,
+        manila.second,
+        manila.millisecond,
+        manila.microsecond,
+      );
+    }
+    return DateTime(
+      parsed.year,
+      parsed.month,
+      parsed.day,
+      parsed.hour,
+      parsed.minute,
+      parsed.second,
+      parsed.millisecond,
+      parsed.microsecond,
+    );
+  }
+
+  /// Formats any timestamp string into canonical `Asia/Manila` `YYYY-MM-DD HH:MM:SS`.
+  static String formatTimestamp(dynamic raw, {String emptyFallback = ''}) {
+    if (raw == null) return emptyFallback;
+    final str = raw.toString().trim();
+    if (str.isEmpty) return emptyFallback;
+    final parsed = parseTimestamp(str);
+    if (parsed != null) {
+      final y = parsed.year.toString().padLeft(4, '0');
+      final m = parsed.month.toString().padLeft(2, '0');
+      final d = parsed.day.toString().padLeft(2, '0');
+      final hh = parsed.hour.toString().padLeft(2, '0');
+      final mm = parsed.minute.toString().padLeft(2, '0');
+      final ss = parsed.second.toString().padLeft(2, '0');
+      return '$y-$m-$d $hh:$mm:$ss';
+    }
+    return str.replaceAll('T', ' ').split('.').first;
   }
 
   DateTime? get registrationStartDateTime => parseTimestamp(registrationStart);
